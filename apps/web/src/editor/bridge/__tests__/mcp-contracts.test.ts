@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-type-assertion, opencut/prefer-object-params -- Isolated MCP fixtures supply only the editor surface used by each handler. */
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { createCanvas } from "@napi-rs/canvas";
+import { runInNewContext } from "node:vm";
 import type { MediaAsset } from "@/media/types";
 import type { EditorCore } from "@/core";
 import type { SceneTracks, VideoElement } from "@/timeline/types";
@@ -186,6 +188,33 @@ function fixture(elements: VideoElement[]) {
 	return { tracks, writes, curves, run, editor, upsert, execute };
 }
 
+function pixel(canvas: ReturnType<typeof createCanvas>, x: number, y: number) {
+	return [...canvas.getContext("2d").getImageData(x, y, 1, 1).data];
+}
+
+function templateRasterizer(code: string, width = 80, height = 40, patterned = false) {
+	const inputs = ["red", "blue"].map((color, index) => {
+		const canvas = createCanvas(width, height);
+		const ctx = canvas.getContext("2d");
+		ctx.fillStyle = color;
+		ctx.fillRect(0, 0, width, height);
+		if (patterned) {
+			ctx.fillStyle = index === 0 ? "lime" : "yellow";
+			ctx.fillRect(width / 2, 0, width / 2, height);
+		}
+		return canvas;
+	});
+	const render = runInNewContext(`${code}; render`) as (
+		ctx: ReturnType<ReturnType<typeof createCanvas>["getContext"]>,
+		frame: { inputs: typeof inputs; progress: number; width: number; height: number; params: { direction: string } },
+	) => void;
+	return (progress: number, direction = "clockwise") => {
+		const canvas = createCanvas(width, height);
+		render(canvas.getContext("2d"), { inputs, progress, width, height, params: { direction } });
+		return canvas;
+	};
+}
+
 describe("MCP method contracts", () => {
 	test("rejects a second mask before writing state", () => {
 		const { tracks, writes, run } = fixture([video("a")]);
@@ -284,6 +313,167 @@ describe("MCP method contracts", () => {
 			leftHandle: key.leftHandle,
 			rightHandle: key.rightHandle,
 		});
+	});
+
+	test("discovers fixed templates and their parameter contracts without exposing code", () => {
+		const { run } = fixture([]);
+		const commands = run("commands.list") as Array<{ name: string; description: string }>;
+		expect(commands.find((item) => item.name === "transitions.list_templates")).toBeDefined();
+		expect(commands.find((item) => item.name === "transitions.apply_template")?.description).toContain("fixed implementation and does not accept code");
+		expect(commands.find((item) => item.name === "transitions.apply_template")?.description).not.toContain("read-only");
+		const { templates } = run("transitions.list_templates") as {
+			templates: Array<{ id: string; defaultInputPlayback: string; params: object; code?: string }>;
+		};
+		expect(templates.map((item) => item.id)).toEqual(["pointer-scan", "rotate"]);
+		for (const template of templates) {
+			expect(template).not.toHaveProperty("codeReadOnly");
+			expect(template.code).toBeUndefined();
+			expect(template.params).toEqual({ direction: { type: "string", values: ["clockwise", "counterclockwise"], default: "clockwise" } });
+		}
+		expect(templates.map((item) => item.defaultInputPlayback)).toEqual(["timeline", "motion"]);
+	});
+
+	test("applies pinned templates once with validated dynamics and no geometry or audio changes", () => {
+		for (const templateId of ["pointer-scan", "rotate"]) {
+			const { tracks, writes, run } = fixture([
+				{ ...video("a"), isSourceAudioEnabled: true },
+				{ ...video("b", 7000), isSourceAudioEnabled: true },
+				video("c", 9000),
+			]);
+			const before = tracks.main.elements.map(({ params: _params, ...element }) => element);
+			const result = run("transitions.apply_template", { templateId, trackId: "main", elementId: "a", duration: 1 });
+			expect(result).toMatchObject({
+				templateId, type: "custom", layout: "center",
+				inputPlayback: templateId === "rotate" ? "motion" : "timeline",
+				sampling: { audioRetimed: false },
+				adjustment: { timelineShortenedBy: 0, shiftedFollowingElements: 0 },
+			});
+			expect(writes).toHaveBeenCalledTimes(1);
+			expect(tracks.main.elements.map(({ params: _params, ...element }) => element)).toEqual(before);
+			expect(tracks.main.elements[0].params).toMatchObject({
+				"transition.templateId": templateId,
+				"transition.param.direction": "clockwise",
+			});
+			const code = tracks.main.elements[0].params["transition.code"];
+			run("transitions.apply_template", { templateId, trackId: "main", elementId: "a", duration: 1, params: { direction: "counterclockwise" } });
+			expect(tracks.main.elements[0].params["transition.code"]).toBe(code);
+			expect(tracks.main.elements[0].params["transition.param.direction"]).toBe("counterclockwise");
+		}
+	});
+
+	test("rejects unknown template ids, parameters and types before any state changes", () => {
+		const { tracks, writes, run, execute } = fixture([video("a"), video("b", 7000)]);
+		const before = structuredClone(tracks);
+		const args = { templateId: "rotate", trackId: "main", elementId: "a", duration: 1 };
+		for (const invalid of [
+			{ templateId: "unknown" }, { templateId: false },
+			{ params: null }, { params: [] }, { params: "clockwise" },
+			{ params: { needleColor: "red" } }, { params: { direction: false } },
+			{ params: { direction: "left" } }, { code: "function render() {}" },
+			{ duration: NaN }, { duration: "1" }, { inputPlayback: "invalid" },
+			{ layout: false }, { layout: "unknown" }, { trackId: 1 }, { elementId: false },
+		]) {
+			expect(() => run("transitions.apply_template", { ...args, ...invalid })).toThrow();
+			expect(tracks).toEqual(before);
+		}
+		expect(writes).not.toHaveBeenCalled();
+		expect(execute).not.toHaveBeenCalled();
+	});
+
+	test("template motion restrictions reuse the existing layout validation and timeline can be explicit", () => {
+		const { tracks, writes, run } = fixture([video("a"), video("b", 7000)]);
+		const args = { templateId: "rotate", trackId: "main", elementId: "a", duration: 1 };
+		expect(() => run("transitions.apply_template", { ...args, layout: "cut" })).toThrow(/motion/);
+		expect(writes).not.toHaveBeenCalled();
+		tracks.main.elements[0] = { ...video("a"), type: "image" };
+		expect(() => run("transitions.apply_template", args)).toThrow(/video inputs/);
+		expect(writes).not.toHaveBeenCalled();
+		expect(run("transitions.apply_template", { ...args, inputPlayback: "timeline", layout: "cut" })).toMatchObject({ inputPlayback: "timeline", layout: "cut" });
+	});
+
+	test("free code overwrites template identity and stale template parameters", () => {
+		const { tracks, run } = fixture([video("a"), video("b", 7000)]);
+		const args = { trackId: "main", elementId: "a", duration: 1 };
+		run("transitions.apply_template", { ...args, templateId: "rotate" });
+		run("code_render.apply", { ...args, mode: "transition", code: "function render() {}" });
+		expect(tracks.main.elements[0].params).toMatchObject({
+			"transition.templateId": "",
+			"transition.param.direction": "", "transition.inputPlayback": "timeline",
+		});
+		run("transitions.apply_template", { ...args, templateId: "rotate" });
+		run("code_render.apply", { ...args, mode: "effect", code: "function render() {}" });
+		expect(tracks.main.elements[0].params).toMatchObject({ "transition.templateId": "" });
+	});
+
+	test("general patches allow free transition code edits and clear stale template identity", () => {
+		const { tracks, run } = fixture([video("a"), video("b", 7000)]);
+		const args = { templateId: "rotate", trackId: "main", elementId: "a", duration: 1 };
+		const patch = (params: Record<string, string | number>) => run("timeline.update_elements", {
+			updates: [{ trackId: "main", elementId: "a", patch: { params } }],
+		});
+		run("transitions.apply_template", args);
+		patch({ opacity: 0.75 });
+		expect(tracks.main.elements[0].params["transition.templateId"]).toBe("rotate");
+		patch({ "transition.code": "function render() {}" });
+		expect(tracks.main.elements[0].params).toMatchObject({ "transition.templateId": "", "transition.code": "function render() {}", opacity: 0.75 });
+		run("transitions.apply_template", args);
+		patch({ "transition.type": "fade" });
+		expect(tracks.main.elements[0].params).toMatchObject({ "transition.templateId": "", "transition.type": "fade" });
+	});
+
+	test("fixed scan pixels start at top with aligned clockwise/counterclockwise pointers and clean endpoints", () => {
+		const { run, tracks } = fixture([video("a"), video("b", 7000)]);
+		run("transitions.apply_template", { templateId: "pointer-scan", trackId: "main", elementId: "a", duration: 1 });
+		const draw = templateRasterizer(String(tracks.main.elements[0].params["transition.code"]));
+		const clockwise = draw(0.25);
+		expect(pixel(clockwise, 65, 5)).toEqual([0, 0, 255, 255]);
+		expect(pixel(clockwise, 65, 35)).toEqual([255, 0, 0, 255]);
+		expect(pixel(clockwise, 78, 20).slice(0, 3).every((channel) => channel > 100)).toBe(true);
+		const counterclockwise = draw(0.25, "counterclockwise");
+		expect(pixel(counterclockwise, 15, 5)).toEqual([0, 0, 255, 255]);
+		expect(pixel(counterclockwise, 65, 5)).toEqual([255, 0, 0, 255]);
+		expect(pixel(counterclockwise, 1, 20).slice(0, 3).every((channel) => channel > 100)).toBe(true);
+		for (const direction of ["clockwise", "counterclockwise"]) {
+			expect(pixel(draw(0, direction), 40, 1)).toEqual([255, 0, 0, 255]);
+			expect(pixel(draw(1, direction), 40, 1)).toEqual([0, 0, 255, 255]);
+			const half = draw(0.5, direction);
+			expect(pixel(half, 65, 5)).toEqual(direction === "clockwise" ? [0, 0, 255, 255] : [255, 0, 0, 255]);
+			expect(pixel(half, 15, 5)).toEqual(direction === "clockwise" ? [255, 0, 0, 255] : [0, 0, 255, 255]);
+			let previousCount = 0;
+			for (const progress of [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1]) {
+				const data = draw(progress, direction).getContext("2d").getImageData(0, 0, 80, 40).data;
+				let blueCount = 0;
+				for (let i = 0; i < data.length; i += 4) {
+					if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 255) blueCount++;
+				}
+				expect(blueCount).toBeGreaterThan(previousCount);
+				previousCount = blueCount;
+			}
+		}
+		expect([...draw(0.25).getContext("2d").getImageData(0, 0, 80, 40).data]).toEqual([...clockwise.getContext("2d").getImageData(0, 0, 80, 40).data]);
+	});
+
+	test("fixed rotate covers every pixel throughout both directions without black or transparent flashes", () => {
+		const { run, tracks } = fixture([video("a"), video("b", 7000)]);
+		run("transitions.apply_template", { templateId: "rotate", trackId: "main", elementId: "a", duration: 1 });
+		const code = String(tracks.main.elements[0].params["transition.code"]);
+		for (const [width, height] of [[80, 40], [40, 80], [80, 80]]) {
+			const draw = templateRasterizer(code, width, height);
+			for (const direction of ["clockwise", "counterclockwise"]) {
+				for (const progress of [0, 0.001, 0.1, 0.25, 0.5, 0.75, 0.9, 0.999, 1]) {
+					const data = draw(progress, direction).getContext("2d").getImageData(0, 0, width, height).data;
+					for (let i = 0; i < data.length; i += 4) {
+						expect(data[i + 3]).toBe(255);
+						expect(data[i] + data[i + 2]).toBeGreaterThan(250);
+					}
+				}
+				expect(pixel(draw(0, direction), 1, 1)).toEqual([255, 0, 0, 255]);
+				expect(pixel(draw(1, direction), 1, 1)).toEqual([0, 0, 255, 255]);
+			}
+		}
+		const draw = templateRasterizer(code, 80, 40, true);
+		expect(pixel(draw(0.5), 40, 5)).toEqual(pixel(draw(0.5, "counterclockwise"), 40, 35));
+		expect(pixel(draw(0.5), 40, 5)).not.toEqual(pixel(draw(0.5, "counterclockwise"), 40, 5));
 	});
 
 	test("real code_render handler centers a same-source cut without moving clips", () => {
@@ -677,7 +867,7 @@ describe("off-timeline HTML and atomic fx", () => {
 	test("replaces adjacent A/B footage on the same track; undo/redo preserve ids and bytes", async () => {
 		const a = { ...video("a"), retime: { rate: 2 }, trimStart: 3000 as MediaTime };
 		const b = video("b", 7000);
-		b.animations = { opacity: { keys: [{ id: "k0", time: 0 as MediaTime, value: 0 }, { id: "k1", time: 2000 as MediaTime, value: 1 }] } };
+		b.animations = { opacity: { keys: [{ id: "k0", time: 0 as MediaTime, value: 0, segmentToNext: "linear", tangentMode: "auto" }, { id: "k1", time: 2000 as MediaTime, value: 1, segmentToNext: "linear", tangentMode: "auto" }] } };
 		const { run, editor, args, execute } = fxFixture([a, b]);
 		const before = editor.scenes.getActiveScene().tracks;
 		const result = await run("fx.place", args) as { mediaId: string; elementId: string; trackId: string };

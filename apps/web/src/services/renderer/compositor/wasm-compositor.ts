@@ -64,7 +64,7 @@ class WasmCompositor {
 		}
 	}
 
-	getCanvas(): HTMLCanvasElement {
+	getWorkingCanvas(): HTMLCanvasElement {
 		if (!this.canvas) {
 			throw new Error("Compositor is not initialized");
 		}

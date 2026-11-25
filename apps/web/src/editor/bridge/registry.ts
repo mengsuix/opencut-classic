@@ -2,6 +2,8 @@ import type { EditorCore } from "@/core";
 import {
 	mediaTimeFromSeconds,
 	mediaTimeToSeconds,
+	minMediaTime,
+	addMediaTime,
 	roundMediaTime,
 	TICKS_PER_SECOND,
 	type MediaTime,
@@ -107,6 +109,72 @@ import { htmlAnimationWarnings, validateHtmlEffectSource } from "./html-validati
 import { validateElementPatchRootKeys } from "./patch-validation";
 import { useAiChatStore } from "@/editor/ai/ai-chat-store";
 import { describeSelectedElements } from "@/editor/ai/reference-snapshot";
+
+const CODE_TRANSITION_TEMPLATES = [
+	{
+		id: "pointer-scan",
+		name: "指针扫描",
+		description: "Reveal B over A with a radial wedge starting at the top and an aligned white pointer. No dial, ticks or text.",
+		defaultInputPlayback: "timeline",
+		code: `function render(ctx, { inputs, progress, width, height, params }) {
+	const p = Math.max(0, Math.min(1, progress));
+	if (p === 0 || p === 1) {
+		ctx.drawImage(inputs[p === 0 ? 0 : 1], 0, 0, width, height);
+		return;
+	}
+	const sign = params.direction === "counterclockwise" ? -1 : 1;
+	const cx = width / 2;
+	const cy = height / 2;
+	const start = -Math.PI / 2;
+	const angle = start + sign * p * Math.PI * 2;
+	ctx.drawImage(inputs[0], 0, 0, width, height);
+	ctx.save();
+	ctx.beginPath();
+	ctx.moveTo(cx, cy);
+	ctx.arc(cx, cy, Math.hypot(cx, cy) + 1, start, angle, sign < 0);
+	ctx.closePath();
+	ctx.clip();
+	ctx.drawImage(inputs[1], 0, 0, width, height);
+	ctx.restore();
+	const dx = Math.cos(angle);
+	const dy = Math.sin(angle);
+	const length = Math.min(cx / Math.abs(dx), cy / Math.abs(dy));
+	ctx.beginPath();
+	ctx.moveTo(cx, cy);
+	ctx.lineTo(cx + dx * length, cy + dy * length);
+	ctx.strokeStyle = "#ffffff";
+	ctx.lineWidth = Math.max(1, Math.min(width, height) / 240);
+	ctx.stroke();
+}`,
+	},
+	{
+		id: "rotate",
+		name: "旋转",
+		description: "Rotate A out and B in around the frame center with angle-dependent cover scaling and a crossfade. No extra background or decorations.",
+		defaultInputPlayback: "motion",
+		code: `function render(ctx, { inputs, progress, width, height, params }) {
+	const p = Math.max(0, Math.min(1, progress));
+	if (p === 0 || p === 1) {
+		ctx.drawImage(inputs[p === 0 ? 0 : 1], 0, 0, width, height);
+		return;
+	}
+	const sign = params.direction === "counterclockwise" ? -1 : 1;
+	for (let i = 0; i < 2; i++) {
+		const angle = sign * (p - i) * Math.PI / 2;
+		const c = Math.abs(Math.cos(angle));
+		const s = Math.abs(Math.sin(angle));
+		const scale = Math.max((width * c + height * s) / width, (width * s + height * c) / height);
+		ctx.save();
+		ctx.translate(width / 2, height / 2);
+		ctx.rotate(angle);
+		ctx.scale(scale, scale);
+		ctx.globalAlpha = i === 0 ? 1 : p;
+		ctx.drawImage(inputs[i], -width / 2, -height / 2, width, height);
+		ctx.restore();
+	}
+}`,
+	},
+] as const;
 
 export interface BridgeElementRef {
 	trackId: string;
@@ -1478,7 +1546,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				let cursor = startTime;
 				for (const element of originals) {
 					const from = Math.max(startTime, element.startTime);
-					const to = Math.min(endTime, element.startTime + element.duration);
+					const to = minMediaTime({ a: endTime, b: addMediaTime({ a: element.startTime, b: element.duration }) });
 					if (from !== cursor || to <= from) throw new Error("replace elements must cover the exact contiguous window without gaps or overlaps");
 					cursor = to;
 				}
@@ -1874,9 +1942,77 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 		},
 	},
 
+	"transitions.list_templates": {
+		description:
+			"List fixed, validated A/B transition templates. Prefer transitions.apply_template for pointer-scan or rotate rather than rewriting JavaScript; use code_render.apply for unsupported custom visuals.",
+		run: () => ({
+			templates: CODE_TRANSITION_TEMPLATES.map((template) => ({
+				id: template.id,
+				name: template.name,
+				description: template.description,
+				defaultInputPlayback: template.defaultInputPlayback,
+				params: {
+					direction: { type: "string", values: ["clockwise", "counterclockwise"], default: "clockwise" },
+				},
+			})),
+		}),
+	},
+
+	"transitions.apply_template": {
+		description:
+			"Apply a fixed pointer-scan or rotate A/B transition to an outgoing visual element and its adjacent successor. The template command uses a fixed implementation and does not accept code; choose templateId and params instead of supplying JavaScript. Free code edits remain available through code_render.apply. Uses code_render.apply sampling/layout validation and preserves all timeline geometry and source audio. pointer-scan defaults to timeline playback; rotate defaults to motion (requires two moving video inputs and a centered exact cut). For images or held-frame behavior choose inputPlayback='timeline'. No dial, ticks, text or background is added.",
+		args: {
+			templateId: "'pointer-scan' | 'rotate' (use transitions.list_templates)",
+			trackId: "string (video track)",
+			elementId: "string (outgoing video/image)",
+			duration: "seconds (0.05~10, no longer than either element)",
+			params: "{ direction?: 'clockwise' | 'counterclockwise' }? (default clockwise; all other keys rejected)",
+			layout: "'auto' | 'center' | 'cut' | 'split-center'? (same contract as code_render.apply; motion requires centered)",
+			inputPlayback: "'timeline' | 'motion'? (pointer-scan default timeline; rotate default motion)",
+		},
+		run: ({ editor, args }) => {
+			for (const key of Object.keys(args)) {
+				if (!["templateId", "trackId", "elementId", "duration", "params", "layout", "inputPlayback"].includes(key)) {
+					throw new Error(`Unknown template argument: ${key}`);
+				}
+			}
+			const templateId = requireString(args.templateId, "templateId");
+			const template = CODE_TRANSITION_TEMPLATES.find((item) => item.id === templateId);
+			if (!template) throw new Error(`Unknown transition template: ${templateId}`);
+			const params = args.params === undefined ? {} : args.params;
+			if (!params || typeof params !== "object" || Array.isArray(params)) {
+				throw new Error("params must be an object");
+			}
+			let direction = "clockwise";
+			for (const [key, value] of Object.entries(params)) {
+				if (key !== "direction") throw new Error(`Unknown template param: ${key}`);
+				if (value !== "clockwise" && value !== "counterclockwise") {
+					throw new Error("direction must be 'clockwise' or 'counterclockwise'");
+				}
+				direction = value;
+			}
+			if (args.layout !== undefined && !["auto", "center", "cut", "split-center"].includes(requireString(args.layout, "layout"))) {
+				throw new Error("Unknown transition layout");
+			}
+			return BRIDGE_COMMANDS["code_render.apply"].run({
+				editor,
+				args: {
+					mode: "transition",
+					trackId: requireString(args.trackId, "trackId"),
+					elementId: requireString(args.elementId, "elementId"),
+					duration: requireNumber(args.duration, "duration"),
+					layout: args.layout,
+					inputPlayback: args.inputPlayback === undefined ? template.defaultInputPlayback : args.inputPlayback,
+					code: template.code,
+					params: { direction },
+				},
+			});
+		},
+	},
+
 	"code_render.apply": {
 		description:
-			"Apply live Canvas2D code as a generator, single-source effect, or adjacent A/B transition. code must define synchronous render(ctx, { inputs, time, duration, progress, width, height, params }). inputs is [] for generator, [source] for effect, [a,b] for transition; time/duration are local seconds. Code runs in a sandbox without DOM/network and must be deterministic. generator creates a code element on a graphic track; effect patches one visual element; transition patches the outgoing element. No video is generated and source audio is unchanged.",
+			"Prefer transitions.apply_template for pointer-scan/rotate; use transitions.list_templates to discover fixed templates. Apply live Canvas2D code as a generator, single-source effect, or adjacent A/B transition. code must define synchronous render(ctx, { inputs, time, duration, progress, width, height, params }). inputs is [] for generator, [source] for effect, [a,b] for transition; time/duration are local seconds. Code runs in a sandbox without DOM/network and must be deterministic. generator creates a code element on a graphic track; effect patches one visual element; transition patches the outgoing element. No video is generated and source audio is unchanged.",
 		args: {
 			mode: "'generator' | 'effect' | 'transition'",
 			trackId: "string? (required for effect/transition; optional graphic track for generator)",
@@ -2003,6 +2139,9 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				if (element.params["transition.inputPlayback"] !== undefined) {
 					effectParams["transition.inputPlayback"] = "";
 				}
+				if (element.params["transition.templateId"] !== undefined) {
+					effectParams["transition.templateId"] = "";
+				}
 				for (const key of Object.keys(element.params)) {
 					if (key.startsWith(CODE_EFFECT_PARAMS_PREFIX)) effectParams[key] = "";
 				}
@@ -2061,10 +2200,12 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				throw new Error("duration cannot be longer than either element");
 			}
 
+			const template = CODE_TRANSITION_TEMPLATES.find((item) => item.code === code);
 			const transitionParams: ParamValues = {
 				"transition.type": "custom",
 				"transition.duration": duration,
 				"transition.code": code,
+				"transition.templateId": template?.id ?? "",
 			};
 			for (const key of Object.keys(outgoing.params)) {
 				if (key.startsWith("transition.param.")) transitionParams[key] = "";
@@ -2114,6 +2255,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				duration,
 				layout,
 				inputPlayback,
+				...(template ? { templateId: template.id } : {}),
 				startTime: startTime / TICKS_PER_SECOND,
 				endTime: endTime / TICKS_PER_SECOND,
 				sampling: {
@@ -2145,10 +2287,17 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			)?.map((update) => {
 				const rawPatch = (update.patch ?? {}) as Record<string, unknown>;
 				validateElementPatchRootKeys(rawPatch);
+				const patch = convertTimePatch(rawPatch);
+				const params = patch.params;
+				if (params && typeof params === "object" && !Array.isArray(params)) {
+					if ("transition.code" in params || "transition.type" in params) {
+						patch.params = { ...params, "transition.templateId": "" };
+					}
+				}
 				return {
 					trackId: requireString(update.trackId, "updates[].trackId"),
 					elementId: requireString(update.elementId, "updates[].elementId"),
-					patch: convertTimePatch(rawPatch),
+					patch,
 				};
 			});
 			if (!updates || updates.length === 0) {

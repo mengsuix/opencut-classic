@@ -24,6 +24,8 @@ export class CanvasRenderer {
 	width: number;
 	height: number;
 	fps: FrameRate;
+	private outputCanvas: HTMLCanvasElement;
+	private outputContext: CanvasRenderingContext2D;
 
 	constructor({ width, height, fps }: CanvasRendererParams) {
 		this.width = width;
@@ -33,14 +35,19 @@ export class CanvasRenderer {
 		const surface = createCanvasSurface({ width, height });
 		this.canvas = surface.canvas;
 		this.context = surface.context;
+
+		this.outputCanvas = document.createElement("canvas");
+		this.outputCanvas.width = width;
+		this.outputCanvas.height = height;
+		const outputContext = this.outputCanvas.getContext("2d");
+		if (!outputContext) {
+			throw new Error("Failed to create output canvas context");
+		}
+		this.outputContext = outputContext;
 	}
 
 	getOutputCanvas(): HTMLCanvasElement {
-		wasmCompositor.ensureInitialized({
-			width: this.width,
-			height: this.height,
-		});
-		return wasmCompositor.getCanvas();
+		return this.outputCanvas;
 	}
 
 	setSize({ width, height }: { width: number; height: number }) {
@@ -110,23 +117,32 @@ export class CanvasRenderer {
 				name: "renderFrame",
 				fn: () => wasmCompositor.render(frame),
 			});
-			if (targetCanvas) {
-				const ctx = targetCanvas.getContext("2d");
-				if (!ctx) {
-					throw new Error("Failed to get target canvas context");
-				}
-				measureSpanSync({
-					name: "drawImage",
-					fn: () =>
-						ctx.drawImage(
-							wasmCompositor.getCanvas(),
+			const targetContext = targetCanvas?.getContext("2d");
+			if (targetCanvas && !targetContext) {
+				throw new Error("Failed to get target canvas context");
+			}
+			measureSpanSync({
+				name: "drawImage",
+				fn: () => {
+					if (this.outputCanvas.width !== frame.width) {
+						this.outputCanvas.width = frame.width;
+					}
+					if (this.outputCanvas.height !== frame.height) {
+						this.outputCanvas.height = frame.height;
+					}
+					this.outputContext.globalCompositeOperation = "copy";
+					this.outputContext.drawImage(wasmCompositor.getWorkingCanvas(), 0, 0);
+					if (targetCanvas && targetContext) {
+						targetContext.drawImage(
+							this.outputCanvas,
 							0,
 							0,
 							targetCanvas.width,
 							targetCanvas.height,
-						),
-				});
-			}
+						);
+					}
+				},
+			});
 		});
 		renderSlot = task.catch(() => {});
 		return task;

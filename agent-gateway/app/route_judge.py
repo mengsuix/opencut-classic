@@ -25,7 +25,8 @@ ROUTE_JUDGE_SYSTEM_PROMPT = """\
 - standalone_requirement 仅用于没有会话上下文的独立调用，在线会话不会用它替代用户原文
 
 # 可选路径与能力边界
-- builtin：内置特效、内置转场或现成编辑器命令已经能直接表达
+- builtin：内置特效、内置转场或现成编辑器命令已经能直接表达，包括固定 pointer-scan（带指针的扇形扫描）
+  和 rotate（双画面旋转）模板；仅在用户目标匹配时使用，不因用户提到“转盘”就擅加指针、表盘或刻度
 - html：timeline.add_html 活 DOM 特效，适合可编辑文字、DOM 排版、CSS/GSAP 动画
 - code_render：code_render.apply 实时 Canvas2D，适合像素合成、程序动画、单源 effect，
   以及 inputs=[a,b] 的相邻双画面 transition
@@ -36,6 +37,8 @@ ROUTE_JUDGE_SYSTEM_PROMPT = """\
 # 选型原则
 - 按任务类型直接选合适后端，不要求每条路径都先试失败一次
 - 现成能力优先，其次实时自定义；只有实时路径存在明确能力缺口或实测性能不足，才推荐 add_media
+- 指针扫描或旋转 A/B 转场优先 transitions.list_templates / transitions.apply_template（pointer-scan / rotate），
+  模板命令采用固定实现、不接受 code，仅传模板 ID 和白名单参数；模板不匹配的特殊视觉仍可用 code_render.apply 自由代码
 - “效果看起来复杂”“想省事”“想做 3D”本身不是烘焙理由；没有提供的实测数据或失败经历不得臆造
 - 自定义 A/B 双画面转场优先 code_render(mode='transition')；HTML 活元素不能直接读取实时 A/B 帧，
   不应作为双画面合成主路径。mask 只适用于不需要 A/B 合成的单侧几何窗口

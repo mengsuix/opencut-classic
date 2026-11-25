@@ -181,9 +181,8 @@ function PreviewCanvas({
 		});
 	}, [nativeWidth, nativeHeight, activeProject.settings.fps]);
 
-	// Mount the compositor's output canvas directly into the preview. wgpu
-	// renders straight into this element, so there is no intermediate copy —
-	// the container div owns positioning/styling, the canvas itself fills it.
+	// Mount this renderer's stable output; only complete frames are copied here.
+	// Intermediate compositor snapshots stay on its hidden working canvas.
 	useEffect(() => {
 		const mount = canvasMountRef.current;
 		if (!mount) return;

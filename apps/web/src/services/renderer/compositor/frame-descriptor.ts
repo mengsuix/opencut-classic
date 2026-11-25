@@ -308,15 +308,6 @@ async function collectCodeRenderNode({
 		const validSnapshots = snapshots.filter(
 			(snapshot): snapshot is NodeSnapshot => snapshot !== null,
 		);
-		const firstSnapshot = validSnapshots[0];
-		if (firstSnapshot) {
-			presentNodeSnapshot({
-				snapshot: firstSnapshot,
-				renderer,
-				signal,
-				shouldRender,
-			});
-		}
 		const result = await renderCode({
 			code: node.params.code,
 			width: renderer.width,
@@ -377,17 +368,7 @@ async function collectCodeRenderNode({
 	} catch (error) {
 		if (error instanceof DOMException && error.name === "AbortError") throw error;
 		console.warn(`[code-render:${mode}] Rendering failed`, error);
-		if (mode !== "generator") {
-			await collectNode({
-				node: node.source,
-				renderer,
-				path: `${path}:fallback`,
-				items,
-				textures,
-				signal,
-				shouldRender,
-			});
-		}
+		if (mode !== "generator") throw error;
 	}
 }
 
@@ -451,7 +432,7 @@ async function renderNodeSnapshot({
 	presentNodeSnapshot({ snapshot, renderer, signal, shouldRender });
 	const ctx = snapshot.canvas.getContext("2d");
 	if (!ctx) throw new Error("Canvas 2D is unavailable");
-	ctx.drawImage(wasmCompositor.getCanvas(), 0, 0);
+	ctx.drawImage(wasmCompositor.getWorkingCanvas(), 0, 0);
 	return snapshot;
 }
 
