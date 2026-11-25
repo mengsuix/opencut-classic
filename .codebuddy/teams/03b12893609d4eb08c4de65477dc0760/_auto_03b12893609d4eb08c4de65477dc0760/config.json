@@ -1,0 +1,27 @@
+{
+  "name": "_auto_03b12893609d4eb08c4de65477dc0760",
+  "mainConversationId": "03b12893609d4eb08c4de65477dc0760",
+  "workspacePath": "/Users/suixmeng/suix/suix-project/opencut-classic",
+  "createdAt": "2026-11-25T07:42:45.448Z",
+  "options": {
+    "workspacePath": "/Users/suixmeng/suix/suix-project/opencut-classic",
+    "isAutoTeam": true
+  },
+  "isAutoTeam": true,
+  "members": [
+    {
+      "memberId": "frontend@_auto_03b12893609d4eb08c4de65477dc0760",
+      "name": "frontend",
+      "role": "实现预览与原子落位",
+      "sessionId": "3989053215174c3783070a95290ec046",
+      "status": "running"
+    },
+    {
+      "memberId": "backend-tests@_auto_03b12893609d4eb08c4de65477dc0760",
+      "name": "backend-tests",
+      "role": "补齐渲染后端回归测试",
+      "sessionId": "d18849ca2c974ea4b003f5122e70a924",
+      "status": "running"
+    }
+  ]
+}

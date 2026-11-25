@@ -64,14 +64,17 @@ async def lifespan(app: FastAPI):
     config.AGENT_DATA_DIR.mkdir(parents=True, exist_ok=True)
     await db.init_pool()
     cleanup_task = asyncio.create_task(_idle_cleanup_loop())
-    asyncio.create_task(fx_render.warmup_hyperframes())
+    warmup_task = asyncio.create_task(fx_render.warmup_hyperframes())
     logger.info(
         f"Agent Gateway 已启动 (port={config.GATEWAY_PORT}, provider={config.AGENT_PROVIDER}, "
         f"model={config.AGENT_MODEL}, auth_mode={config.AUTH_MODE})"
     )
     yield
     cleanup_task.cancel()
+    warmup_task.cancel()
+    await asyncio.gather(cleanup_task, warmup_task, return_exceptions=True)
     await agent_service.close_all_sessions()
+    await fx_render.close_render_processes()
     await db.close_pool()
 
 

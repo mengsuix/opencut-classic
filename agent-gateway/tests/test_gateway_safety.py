@@ -1,6 +1,7 @@
 import asyncio
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -104,6 +105,28 @@ class GatewaySafetyTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[-1].event, "result")
         self.assertEqual(state.turn_count, 1)
 
+
+class MediaUploadTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(media.config, "AGENT_DATA_DIR", self.root))
+        self.resolve = self.enterContext(mock.patch.object(media, "resolve_user_id", new=mock.AsyncMock(return_value="user")))
+        self.owner = self.enterContext(mock.patch.object(media.db, "fetchval", new=mock.AsyncMock(return_value="user")))
+        self.enterContext(mock.patch.object(media, "_UPLOAD_SLOTS", asyncio.Semaphore(4)))
+        self.enterContext(mock.patch.object(media, "_SAVE_LOCK", asyncio.Lock()))
+
+    def _request(self, chunks, content_type="video/webm"):
+        async def stream():
+            for chunk in chunks:
+                yield chunk
+        return SimpleNamespace(headers={"content-type": content_type}, stream=mock.Mock(side_effect=stream))
+
+    def test_configured_limits_and_no_anonymous_download_route(self):
+        self.assertEqual(media.MAX_UPLOAD_BYTES, 64 * 1024 * 1024)
+        self.assertEqual(media.MAX_SESSION_BYTES, 256 * 1024 * 1024)
+        self.assertEqual(media.MAX_TOTAL_BYTES, 2 * 1024 * 1024 * 1024)
+        self.assertEqual([(route.path, route.methods) for route in media.router.routes], [("/sessions/{session_id}/media", {"POST"})])
+
     async def test_upload_limit_stops_reading_without_writing(self):
         consumed = []
         async def stream():
@@ -111,28 +134,158 @@ class GatewaySafetyTest(unittest.IsolatedAsyncioTestCase):
                 consumed.append(chunk)
                 yield chunk
         request = SimpleNamespace(headers={"content-type": "video/webm"}, stream=stream)
-        with mock.patch.object(media, "MAX_UPLOAD_BYTES", 5), mock.patch.object(media, "resolve_user_id", new=mock.AsyncMock()), mock.patch.object(media, "_media_dir") as directory:
+        with mock.patch.object(media, "MAX_UPLOAD_BYTES", 5), mock.patch.object(media, "_save_window") as save:
             with self.assertRaises(HTTPException) as error:
-                await media.upload_media_window(request, "Bearer test")
+                await media.upload_media_window("session", request, "Bearer test")
         self.assertEqual(error.exception.status_code, 413)
         self.assertEqual(consumed, [b"123", b"456"])
-        directory.assert_not_called()
+        save.assert_not_called()
+        self.assertFalse((self.root / "media").exists())
 
-    async def test_upload_within_limit_and_empty_upload(self):
-        async def stream():
-            yield b"123"
-            yield b"45"
-        request = SimpleNamespace(headers={"content-type": "video/webm"}, stream=stream)
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(media, "MAX_UPLOAD_BYTES", 5), mock.patch.object(media, "resolve_user_id", new=mock.AsyncMock()), mock.patch.object(media, "_media_dir", return_value=Path(folder)):
-            result = await media.upload_media_window(request, "Bearer test")
-            self.assertEqual((Path(folder) / result["fileName"]).read_bytes(), b"12345")
-        async def empty_stream():
-            yield b""
-        request.stream = empty_stream
-        with mock.patch.object(media, "resolve_user_id", new=mock.AsyncMock()):
-            with self.assertRaises(HTTPException) as error:
-                await media.upload_media_window(request, "Bearer test")
+    async def test_upload_within_limit_returns_only_session_bound_handle(self):
+        for content_type, ext in [("video/webm", ".webm"), ("video/mp4", ".mp4")]:
+            request = self._request([b"123", b"45"], content_type)
+            with mock.patch.object(media, "MAX_UPLOAD_BYTES", 5):
+                result = await media.upload_media_window("session", request, "Bearer test")
+            self.assertEqual(set(result), {"mediaHandle", "fileName"})
+            self.assertEqual(result["mediaHandle"], "media/" + result["fileName"])
+            self.assertRegex(result["fileName"], r"^m-\d+-[0-9a-f]{32}" + ext.replace(".", r"\.") + "$")
+            self.assertEqual((self.root / "media" / "session" / result["fileName"]).read_bytes(), b"12345")
+        self.resolve.assert_awaited_with("test")
+        self.owner.assert_awaited_with("SELECT user_id FROM agent_sessions WHERE session_id = $1", "session")
+
+    async def test_empty_upload_is_rejected_without_file(self):
+        with self.assertRaises(HTTPException) as error:
+            await media.upload_media_window("session", self._request([b""]), "Bearer test")
         self.assertEqual(error.exception.status_code, 400)
+        self.assertFalse((self.root / "media").exists())
+
+    async def test_auth_session_and_content_type_fail_before_reading(self):
+        for owner, content_type, status in [(None, "video/webm", 404), ("other", "video/webm", 403), ("user", "image/png", 415)]:
+            self.owner.return_value = owner
+            request = self._request([b"never read"], content_type)
+            with self.subTest(status=status), self.assertRaises(HTTPException) as error:
+                await media.upload_media_window("session", request, "Bearer test")
+            self.assertEqual(error.exception.status_code, status)
+            request.stream.assert_not_called()
+        request = self._request([b"never read"])
+        self.resolve.side_effect = HTTPException(status_code=401, detail="unauthorized")
+        self.owner.reset_mock()
+        with self.assertRaises(HTTPException) as error:
+            await media.upload_media_window("session", request, None)
+        self.assertEqual(error.exception.status_code, 401)
+        self.owner.assert_not_awaited()
+        request.stream.assert_not_called()
+        self.assertFalse((self.root / "media").exists())
+
+    async def test_session_and_total_quotas_reject_without_writing(self):
+        for scope in ["session", "total"]:
+            with self.subTest(scope=scope):
+                existing = self.root / "media" / ("session" if scope == "session" else "other") / "existing.webm"
+                existing.parent.mkdir(parents=True, exist_ok=True)
+                existing.write_bytes(b"1234")
+                with mock.patch.object(media, "MAX_SESSION_BYTES", 5 if scope == "session" else 100), mock.patch.object(media, "MAX_TOTAL_BYTES", 5 if scope == "total" else 100):
+                    with self.assertRaises(HTTPException) as error:
+                        await media.upload_media_window("session", self._request([b"ab"]), "Bearer test")
+                self.assertEqual(error.exception.status_code, 429)
+                self.assertEqual(list((self.root / "media").glob("*/*")), [existing])
+                existing.unlink()
+
+    async def test_concurrent_uploads_enforce_quota_atomically(self):
+        with mock.patch.object(media, "MAX_SESSION_BYTES", 5):
+            results = await asyncio.gather(*(media.upload_media_window("session", self._request([b"1234"]), "Bearer test") for _ in range(2)), return_exceptions=True)
+        self.assertEqual(sum(isinstance(result, dict) for result in results), 1)
+        errors = [result for result in results if isinstance(result, HTTPException)]
+        self.assertEqual([error.status_code for error in errors], [429])
+        self.assertEqual(sum(path.stat().st_size for path in (self.root / "media").glob("*/*")), 4)
+
+    async def test_four_upload_slots_reject_fifth_and_recover(self):
+        ready = asyncio.Event()
+        release = asyncio.Event()
+        entered = 0
+        async def stream():
+            nonlocal entered
+            entered += 1
+            if entered == 4:
+                ready.set()
+            await release.wait()
+            yield b"webm"
+        request = SimpleNamespace(headers={"content-type": "video/webm"}, stream=stream)
+        tasks = [asyncio.create_task(media.upload_media_window("session", request, "Bearer test")) for _ in range(4)]
+        try:
+            await asyncio.wait_for(ready.wait(), 1)
+            fifth = self._request([b"never read"])
+            with self.assertRaises(HTTPException) as error:
+                await media.upload_media_window("session", fifth, "Bearer test")
+            self.assertEqual(error.exception.status_code, 429)
+            fifth.stream.assert_not_called()
+        finally:
+            release.set()
+            results = await asyncio.gather(*tasks)
+        self.assertEqual(len(results), 4)
+        self.assertFalse(media._UPLOAD_SLOTS.locked())
+        self.assertIn("mediaHandle", await media.upload_media_window("session", self._request([b"webm"]), "Bearer test"))
+
+    def test_media_directory_lookup_does_not_create_directory(self):
+        self.assertEqual(media._media_dir("session"), self.root / "media" / "session")
+        self.assertFalse((self.root / "media").exists())
+
+    async def test_cancelled_save_waits_for_thread_and_holds_quota_lock_until_cleanup(self):
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        second_read = asyncio.Event()
+        release = threading.Event()
+        written = []
+        original_save = media._save_window
+        def save(session_id, name, body):
+            if body == b"cancel":
+                loop.call_soon_threadsafe(started.set)
+                if not release.wait(3):
+                    raise TimeoutError("test write gate timed out")
+            original_save(session_id, name, body)
+            written.append(self.root / "media" / session_id / name)
+        async def stream():
+            second_read.set()
+            yield b"next"
+        second_request = SimpleNamespace(headers={"content-type": "video/webm"}, stream=stream)
+        second = None
+        with mock.patch.object(media, "_save_window", side_effect=save) as writer:
+            first = asyncio.create_task(media.upload_media_window("session", self._request([b"cancel"]), "Bearer test"))
+            try:
+                await asyncio.wait_for(started.wait(), 1)
+                first.cancel()
+                await asyncio.sleep(0)
+                self.assertFalse(first.done())
+                self.assertTrue(media._SAVE_LOCK.locked())
+                second = asyncio.create_task(media.upload_media_window("session", second_request, "Bearer test"))
+                await asyncio.wait_for(second_read.wait(), 1)
+                await asyncio.sleep(0)
+                self.assertEqual(writer.call_count, 1)
+                self.assertFalse(second.done())
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(first, 2)
+                result = await asyncio.wait_for(second, 2)
+                self.assertEqual(writer.call_count, 2)
+                self.assertFalse(written[0].exists())
+                remaining = self.root / "media" / "session" / result["fileName"]
+                self.assertEqual(remaining.read_bytes(), b"next")
+                self.assertEqual(list((self.root / "media").glob("*/*")), [remaining])
+                self.assertFalse(media._SAVE_LOCK.locked())
+                self.assertFalse(media._UPLOAD_SLOTS.locked())
+            finally:
+                release.set()
+                await asyncio.gather(first, *([second] if second else []), return_exceptions=True)
+
+    async def test_failed_stream_leaves_no_file_and_releases_slot(self):
+        async def stream():
+            yield b"partial"
+            raise RuntimeError("disconnected")
+        request = SimpleNamespace(headers={"content-type": "video/webm"}, stream=stream)
+        with self.assertRaisesRegex(RuntimeError, "disconnected"):
+            await media.upload_media_window("session", request, "Bearer test")
+        self.assertFalse((self.root / "media").exists())
+        self.assertFalse(media._UPLOAD_SLOTS.locked())
 
 
 if __name__ == "__main__":

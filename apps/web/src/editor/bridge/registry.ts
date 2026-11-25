@@ -13,7 +13,14 @@ import {
 	isRetimableElement,
 	type CreateTimelineElement,
 	type TrackType,
+	type VideoElement,
+	type ImageElement,
+	type SceneTracks,
+	type VideoTrack,
 } from "@/timeline";
+import type { MediaAsset } from "@/media/types";
+import { buildEmptyTrack } from "@/timeline/placement";
+import { PlaceFxCommand, sliceVideoElement } from "@/commands/timeline/element/replace-range";
 import { getTimelineDurationForSourceSpan } from "@/retime";
 import { InsertElementCommand, type InsertElementParams } from "@/commands/timeline/element/insert-element";
 import { AddTrackCommand } from "@/commands/timeline/track/add-track";
@@ -29,6 +36,7 @@ import { videoCache } from "@/services/video-cache/service";
 import {
 	isAnimatedHtml,
 	isScriptedHtml,
+	loadHtmlSource,
 	resolveHtmlSize,
 } from "@/services/renderer/nodes/html-node";
 import { DEFAULT_NEW_ELEMENT_DURATION } from "@/timeline/creation";
@@ -171,7 +179,7 @@ async function fetchGatewayMedia({
 }): Promise<File> {
 	let parsed: URL;
 	try {
-		parsed = new URL(url);
+		parsed = new URL(url, GATEWAY_URL ? new URL(GATEWAY_URL).origin : undefined);
 	} catch {
 		throw new Error("Invalid argument: url");
 	}
@@ -179,20 +187,49 @@ async function fetchGatewayMedia({
 		throw new Error("url must be http(s)");
 	}
 	const gatewayOrigin = GATEWAY_URL ? new URL(GATEWAY_URL).origin : null;
-	if (!gatewayOrigin || parsed.origin !== gatewayOrigin) {
-		throw new Error("url must point to the agent gateway");
+	if (!gatewayOrigin || parsed.origin !== gatewayOrigin || parsed.username || parsed.password) {
+		throw new Error("url must point to the agent gateway without credentials");
 	}
 	const token = await getGatewayToken();
-	const res = await fetch(url, {
-		headers: token ? { Authorization: `Bearer ${token}` } : {},
-	});
-	if (!res.ok) {
-		throw new Error(`Failed to download media (${res.status})`);
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), 120_000);
+	const maxBytes = 256 * 1024 * 1024;
+	try {
+		const res = await fetch(parsed.href, {
+			headers: token ? { Authorization: `Bearer ${token}` } : {},
+			redirect: "error",
+			signal: controller.signal,
+		});
+		if (!res.ok) throw new Error(`Failed to download media (${res.status})`);
+		if (res.redirected || (res.url && new URL(res.url).origin !== gatewayOrigin)) {
+			throw new Error("Media response must stay on the agent gateway");
+		}
+		if (Number(res.headers.get("Content-Length")) > maxBytes) {
+			throw new Error("Media exceeds 256 MiB download limit");
+		}
+		if (!res.body) throw new Error("Media response is empty");
+		const reader = res.body.getReader();
+		const parts: Uint8Array<ArrayBuffer>[] = [];
+		let size = 0;
+		try {
+			while (true) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				size += value.byteLength;
+				if (size > maxBytes) throw new Error("Media exceeds 256 MiB download limit");
+				parts.push(value.slice());
+			}
+		} catch (error) {
+			await reader.cancel().catch(() => {});
+			throw error;
+		} finally {
+			reader.releaseLock();
+		}
+		const type = res.headers.get("Content-Type") || (typeof mimeType === "string" ? mimeType : "");
+		return new File(parts, name, { type });
+	} finally {
+		clearTimeout(timeout);
 	}
-	const blob = await res.blob();
-	const type =
-		blob.type || (typeof mimeType === "string" ? mimeType : undefined);
-	return new File([blob], name, type ? { type } : {});
 }
 
 function requireNumber(value: unknown, name: string): number {
@@ -1248,7 +1285,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"timeline.add_html": {
 		description:
-						"Add a live HTML effect element. The editor rasterizes the HTML into the compositor, so it behaves like any other effect element (move/scale/duration/blend) while its text stays editable. Requirements: a COMPLETE self-contained HTML document (no external stylesheets, images or fonts), root element carrying data-width=\"<px>\" and data-height=\"<px>\" (e.g. 1920/1080); transparent background unless a background is wanted. Declare editable text with data-param=\"key\" on the element whose text should be user-editable, e.g. <div data-param=\"title\">Default</div>; pass initial values via params. Static HTML is cropped to its painted content and placed at 1:1 pixel size, so build the content at the size you want it to appear — data-width/data-height only define the layout box, and blank margins are trimmed away. The effect tracks the element's own transform, so position it with transform.positionX/positionY. HTML containing CSS @keyframes is animated in the editor: animations are deterministically sought to source time (local clip time plus trimStart), so trimming or splitting continues rather than replays; honouring delay, easing, finite iterations and ::before/::after. Use finite duration/iteration-count and animation-fill-mode:both. Scripts ARE supported (inline or HTTPS CDN such as GSAP): they run in a sandboxed cross-origin iframe, and the editor drives animation time deterministically — register ONE paused GSAP timeline as window.__timelines[\"main\"] (same contract as add_media) and it is sought to source time every frame; scripts may also build DOM at runtime (e.g. splitting text into characters). No timers/wall-clock for animation state, no hover/scroll triggers; images/fonts stay data:-only. Canvas/WebGL pixels never survive DOM serialization — use code_render for live Canvas2D drawing; add_media is only a fallback when live backends cannot express the result or fixed media delivery is required. Animated HTML is NOT cropped, so data-width/data-height IS the element's pixel size on the canvas: size the box to the effect itself — it must hold every frame of the motion (travel distance included) but stay no larger, and use the project canvas size only when the effect really fills the frame — then position it with transform.positionX/positionY. data-param slots stay editable, and html.save_preset saves source plus slots for reuse in both cases. Prefer this for editable text, CSS and GSAP/DOM animation; use code_render for live pixel effects and A/B transitions. Use add_media only for confirmed live-backend limitations or fixed media delivery. Keep the document small: animated HTML is re-rasterized every preview frame at full document cost — stay under ~1000 DOM elements / ~200KB (measured ~30fps at 1000 elements, ~20fps at 3000); prefer fewer nodes over large backgrounds, split complex visuals into multiple elements, and use static HTML when no animation is needed. Every insertion with new HTML is auto-saved as a reusable effect preset (Effects panel, generated section) — pass a short readable name; inserting via presetId does not create a new preset.",
+						"Add a live HTML effect element. The editor rasterizes the HTML into the compositor, so it behaves like any other effect element (move/scale/duration/blend) while its text stays editable. Requirements: a COMPLETE self-contained HTML document (no external stylesheets, images or fonts), root element carrying data-width=\"<px>\" and data-height=\"<px>\" (e.g. 1920/1080); transparent background unless a background is wanted. Declare editable text with data-param=\"key\" on the element whose text should be user-editable, e.g. <div data-param=\"title\">Default</div>; pass initial values via params. Static HTML is cropped to its painted content and placed at 1:1 pixel size, so build the content at the size you want it to appear — data-width/data-height only define the layout box, and blank margins are trimmed away. The effect tracks the element's own transform, so position it with transform.positionX/positionY. HTML containing CSS @keyframes is animated in the editor: animations are deterministically sought to source time (local clip time plus trimStart), so trimming or splitting continues rather than replays; honouring delay, easing, finite iterations and ::before/::after. Use finite duration/iteration-count and animation-fill-mode:both. Scripts ARE supported (inline or HTTPS CDN such as GSAP): they run in a sandboxed cross-origin iframe, and the editor drives animation time deterministically — register ONE paused GSAP timeline as window.__timelines[\"main\"] (preview_html uses this same editor engine) and it is sought to source time every frame; scripts may also build DOM at runtime (e.g. splitting text into characters). No timers/wall-clock for animation state, no hover/scroll triggers; images/fonts stay data:-only. Canvas/WebGL pixels never survive DOM serialization — use code_render for live Canvas2D drawing; add_media is only a fallback when live backends cannot express the result or fixed media delivery is required. Animated HTML is NOT cropped, so data-width/data-height IS the element's pixel size on the canvas: size the box to the effect itself — it must hold every frame of the motion (travel distance included) but stay no larger, and use the project canvas size only when the effect really fills the frame — then position it with transform.positionX/positionY. data-param slots stay editable, and html.save_preset saves source plus slots for reuse in both cases. Prefer this for editable text, CSS and GSAP/DOM animation; use code_render for live pixel effects and A/B transitions. Use add_media only for confirmed live-backend limitations or fixed media delivery. Keep the document small: animated HTML is re-rasterized every preview frame at full document cost — stay under ~1000 DOM elements / ~200KB (measured ~30fps at 1000 elements, ~20fps at 3000); prefer fewer nodes over large backgrounds, split complex visuals into multiple elements, and use static HTML when no animation is needed. Every insertion with new HTML is auto-saved as a reusable effect preset (Effects panel, generated section) — pass a short readable name; inserting via presetId does not create a new preset.",
 		args: {
 			html: "string? (complete self-contained HTML document; required unless presetId is given)",
 			presetId:
@@ -1360,6 +1397,150 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				...(presetId ? {} : { presetId: savedPresetId }),
 				...(warnings.length > 0 ? { warnings } : {}),
 			};
+		},
+	},
+
+	"html.preview": {
+		description: "Preview HTML off the timeline using the editor's HTML engine. Returns up to four JPEG frames over checkerboard transparency; timestamps are local source seconds. Does not insert elements, media or presets.",
+		args: { html: "string", params: "object?", timestamps: "seconds[]? (1–4; default [0])" },
+		run: async ({ args }) => {
+			const html = requireString(args.html, "html");
+			validateHtmlEffectSource({ html });
+			const { width, height } = resolveHtmlSize({ html });
+			if (html.length > 1024 * 1024 || width <= 0 || height <= 0 || width * height > 16_777_216) {
+				throw new Error("HTML preview exceeds size limit (1 MiB source / 16M pixels)");
+			}
+			if (args.params != null && (typeof args.params !== "object" || Array.isArray(args.params))) {
+				throw new Error("params must be an object");
+			}
+			const params = (args.params ?? {}) as ParamValues;
+			const timestamps = args.timestamps ?? [0];
+			if (!Array.isArray(timestamps) || timestamps.length < 1 || timestamps.length > 4) {
+				throw new Error("timestamps must contain 1–4 local seconds");
+			}
+			const times = timestamps.map((value) => requireNumber(value, "timestamps[]"));
+			if (times.some((value) => value < 0)) throw new Error("timestamps must be nonnegative");
+			const frames = [];
+			for (const time of times) {
+				const rendered = await loadHtmlSource({ html, params, width, height, seconds: time });
+				const scale = Math.min(1, 1280 / Math.max(rendered.width, rendered.height));
+				const canvas = document.createElement("canvas");
+				canvas.width = Math.max(1, Math.round(rendered.width * scale));
+				canvas.height = Math.max(1, Math.round(rendered.height * scale));
+				const ctx = canvas.getContext("2d");
+				if (!ctx) throw new Error("Canvas 2d context unavailable");
+				for (let y = 0; y < canvas.height; y += 16) {
+					for (let x = 0; x < canvas.width; x += 16) {
+						ctx.fillStyle = ((x + y) / 16) % 2 ? "#b8b8b8" : "#e0e0e0";
+						ctx.fillRect(x, y, 16, 16);
+					}
+				}
+				ctx.drawImage(rendered.source, 0, 0, rendered.width, rendered.height, 0, 0, canvas.width, canvas.height);
+				frames.push({ time, dataUrl: canvas.toDataURL("image/jpeg", 0.85), width: canvas.width, height: canvas.height });
+			}
+			return { frames, meta: { intrinsicWidth: width, intrinsicHeight: height, background: "checkerboard", timestamps: times } };
+		},
+	},
+
+	"fx.place": {
+		description: "Atomically import and place a gateway-rendered video or image in one undo step. overlay creates a top video track containing a video/image element for the requested duration; replace accepts video only and removes the exact contiguous window from referenced clips on one unlocked video track, preserving all outside footage without ripple.",
+		args: {
+			url: "string (gateway artifact path or same-origin URL)", name: "string",
+			startTime: "seconds", duration: "seconds", mode: "'overlay' | 'replace'",
+			elements: "{trackId,elementId}[]? (required for replace)",
+		},
+		run: async ({ editor, args }) => {
+			const url = requireString(args.url, "url");
+			const name = requireString(args.name, "name");
+			const startTime = toTicks(requireNumber(args.startTime, "startTime"));
+			const duration = toTicks(requireNumber(args.duration, "duration"));
+			if (startTime < 0 || duration <= 0) throw new Error("startTime must be nonnegative and duration positive");
+			const endTime = (startTime + duration) as MediaTime;
+			if (args.mode !== "overlay" && args.mode !== "replace") throw new Error("mode must be overlay or replace");
+			const project = editor.project.getActive();
+			const scene = editor.scenes.getActiveScene();
+			const before = scene.tracks;
+			let target: VideoTrack | undefined;
+			let originals: VideoElement[] = [];
+			if (args.mode === "replace") {
+				const refs = requireElementRefs(args.elements);
+				if (!refs.length || new Set(refs.map((ref) => ref.elementId)).size !== refs.length || refs.some((ref) => ref.trackId !== refs[0].trackId)) {
+					throw new Error("replace needs unique elements on the same video track");
+				}
+				const track = [before.main, ...before.overlay].find((item) => item.id === refs[0].trackId);
+				if (!track || track.type !== "video" || track.locked) throw new Error("replace needs an unlocked video track");
+				target = track;
+				originals = refs.map((ref) => {
+					const element = track.elements.find((item) => item.id === ref.elementId);
+					if (!element || element.type !== "video") throw new Error("replace needs existing video elements");
+					return element;
+				}).sort((a, b) => a.startTime - b.startTime);
+				let cursor = startTime;
+				for (const element of originals) {
+					const from = Math.max(startTime, element.startTime);
+					const to = Math.min(endTime, element.startTime + element.duration);
+					if (from !== cursor || to <= from) throw new Error("replace elements must cover the exact contiguous window without gaps or overlaps");
+					cursor = to;
+				}
+				if (cursor !== endTime || track.elements.some((element) => !originals.includes(element as VideoElement) && element.startTime < endTime && element.startTime + element.duration > startTime)) {
+					throw new Error("replace window must be covered only by the referenced clips");
+				}
+			}
+			const projectId = project.metadata.id;
+			const targetSnapshot = target ? JSON.stringify(target) : null;
+			const validateContext = () => {
+				if (editor.project.getActiveOrNull() !== project || editor.scenes.getActiveSceneOrNull() !== scene || scene.tracks !== before || (target && JSON.stringify(target) !== targetSnapshot)) {
+					throw new Error("Editor project, scene or tracks changed while preparing fx; retry placement");
+				}
+			};
+			const processed = await processMediaAssets({ files: [await fetchGatewayMedia({ url, name })] });
+			let asset: MediaAsset | undefined;
+			try {
+				validateContext();
+				if (processed.length !== 1 || (processed[0].type !== "video" && processed[0].type !== "image")) throw new Error("fx.place requires one video or image asset");
+				if (processed[0].type === "image" && args.mode === "replace") throw new Error("Image fx supports overlay only; replace requires video");
+				const width = requireNumber(processed[0].width, "media width");
+				const height = requireNumber(processed[0].height, "media height");
+				if (width <= 0 || height <= 0) throw new Error("Media dimensions must be positive");
+				const sourceDuration = processed[0].type === "video" ? toTicks(requireNumber(processed[0].duration, "video duration")) : undefined;
+				if (sourceDuration != null && sourceDuration < duration) throw new Error("Rendered video is shorter than the requested window");
+				asset = { ...processed[0], id: generateUUID(), ephemeral: true };
+				await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
+				validateContext();
+				const base = { id: generateUUID(), name, mediaId: asset.id, startTime, duration, trimStart: toTicks(0), trimEnd: toTicks(0), params: {} };
+				const element: VideoElement | ImageElement = sourceDuration != null
+					? { ...base, type: "video", sourceDuration, trimEnd: (sourceDuration - duration) as MediaTime }
+					: { ...base, type: "image" };
+				let trackId: string;
+				let after: SceneTracks;
+				if (target) {
+					const retained = target.elements.flatMap((item) => {
+						if (!originals.includes(item as VideoElement)) return [item];
+						const original = item as VideoElement;
+						const parts: VideoElement[] = [];
+						if (original.startTime < startTime) parts.push(sliceVideoElement({ element: original, start: original.startTime, end: startTime }));
+						const end = (original.startTime + original.duration) as MediaTime;
+						if (end > endTime) parts.push(sliceVideoElement({ element: original, start: endTime, end }));
+						return parts;
+					});
+					const updated = { ...target, elements: [...retained, element].sort((a, b) => a.startTime - b.startTime) };
+					trackId = target.id;
+					after = { ...before, main: target === before.main ? updated : before.main, overlay: before.overlay.map((track) => track === target ? updated : track) };
+				} else {
+					trackId = generateUUID();
+					after = { ...before, overlay: [{ ...buildEmptyTrack({ id: trackId, type: "video" }), elements: [element] }, ...before.overlay] };
+				}
+				const elementRef = { trackId, elementId: element.id };
+				editor.command.execute({ command: new PlaceFxCommand({ editor, projectId, tracks: after, asset, elementRef }) });
+				return { ...elementRef, mediaId: asset.id, startTime: toSeconds(startTime), duration: toSeconds(duration), mode: args.mode };
+			} catch (error) {
+				if (asset) await storageService.deleteMediaAsset({ projectId, id: asset.id }).catch((cleanupError) => console.error("Failed to clean up fx media:", cleanupError));
+				for (const item of processed) {
+					if (item.url) URL.revokeObjectURL(item.url);
+					if (item.thumbnailUrl?.startsWith("blob:")) URL.revokeObjectURL(item.thumbnailUrl);
+				}
+				throw error;
+			}
 		},
 	},
 
@@ -3047,15 +3228,18 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"media.supply_window": {
 		description:
-			"Transcode a time window of a VIDEO asset into a small WebM and upload it to the agent gateway, returning a URL the render machine (add_media HTML <video src>) can fetch. This is the ONLY way the render machine can get real footage of the original video for clip-window baking (e.g. transitions) — the media.list url fields are browser-local blob URLs the render machine cannot access. The window is pre-cut on the browser side, so the returned URL needs no #t= fragment. Audio is conditional: when the source asset itself has an audio track, the window keeps it (Opus) and the response's hasAudio is true — only then should a baked clip replacing a timeline segment carry the window's audio (in add_media HTML: mute the <video> and add a separate <audio> element with the same src). When hasAudio is false the source is silent; do NOT add an <audio> element (the render machine rejects audio elements whose file has no audio stream).",
+			"Transcode a time window of a VIDEO asset into a small WebM and upload it to the agent gateway, returning a session-local mediaHandle for add_media HTML <video src>. This is the ONLY way the render machine can get real footage of the original video for clip-window baking (e.g. transitions) — the media.list url fields are browser-local blob URLs the render machine cannot access. The window is pre-cut on the browser side, so the returned mediaHandle needs no #t= fragment. Audio is conditional: when the source asset itself has an audio track, the window keeps it (Opus) and the response's hasAudio is true — only then should a baked clip replacing a timeline segment carry the window's audio (in add_media HTML: mute the <video> and add a separate <audio> element with the same src). When hasAudio is false the source is silent; do NOT add an <audio> element (the render machine rejects audio elements whose file has no audio stream).",
 		args: {
 			id: "string (asset id from media.list / get_editor_state mediaAssets)",
+			sessionId: "string (gateway session id)",
 			start: "seconds (window start in the ASSET's own timeline)",
 			end: "seconds (window end; keep the window ≤1.5s for baking memory)",
 			maxWidth: "number? (px, clamp output width; default 1280, allowed 320~1920)",
 		},
 		run: async ({ editor, args }) => {
 			const id = requireString(args.id, "id");
+			const sessionId = requireString(args.sessionId, "sessionId");
+			if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error("Invalid sessionId");
 			const start = requireNumber(args.start, "start");
 			const end = requireNumber(args.end, "end");
 			if (!(end > start)) {
@@ -3160,8 +3344,10 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				throw new Error("Agent gateway not configured");
 			}
 			const token = await getGatewayToken();
-			const res = await fetch(`${gatewayOrigin}/api/agent/media`, {
+			const res = await fetch(`${gatewayOrigin}/api/agent/sessions/${sessionId}/media`, {
 				method: "POST",
+				redirect: "error",
+				signal: AbortSignal.timeout(120_000),
 				headers: {
 					"Content-Type": "video/webm",
 					...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -3171,10 +3357,12 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			if (!res.ok) {
 				throw new Error(`Upload failed (${res.status})`);
 			}
-			const data = (await res.json()) as { url: string; fileName: string };
+			const data = (await res.json()) as { mediaHandle: string; fileName: string };
+			if (!/^media\/m-\d+-[a-f0-9]{32}\.webm$/.test(data.mediaHandle)) throw new Error("Invalid media handle returned by gateway");
 			return {
 				id,
-				url: data.url,
+				mediaHandle: data.mediaHandle,
+				fileName: data.fileName,
 				duration: end - start,
 				width: Math.min(maxWidth, asset.width ?? maxWidth),
 				uploadedBytes: blob.size,

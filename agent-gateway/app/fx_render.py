@@ -1,9 +1,9 @@
 """HyperFrames 特效渲染：agent 提交 HTML → 本机渲染透明 WebM → 静态路由回传浏览器
 
-链路：fx.render MCP 工具 → render_fx()（npx 固定版本 HyperFrames，无头 Chrome 逐帧捕获）
+链路：add_media MCP 工具 → render_fx()（本地锁定版本 HyperFrames，无头 Chrome 逐帧捕获）
 → AGENT_DATA_DIR/fx/<session_id>/<job_id>/renders/fx.webm
 → GET /api/agent/sessions/{sid}/fx/{job_id}/{file_name}（api/fx.py，带会话归属校验）
-→ 浏览器 media.import(url) 拉取入库。
+→ 浏览器 fx.place(url) 下载并原子落位。
 
 视频产物为 VP9 alpha WebM（页面透明背景即视频透明），前端解码保留 alpha，
 按普通混合直接叠加，无需 screen 混合。
@@ -13,12 +13,16 @@
 """
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
 import shutil
+import signal
 import time
 import uuid
+from contextlib import asynccontextmanager
+from html.parser import HTMLParser
 from pathlib import Path
 
 from . import config
@@ -35,11 +39,6 @@ JOB_ID_RE = re.compile(r"^fx-\d+-[0-9a-f]{8}$")
 OUTPUT_FILE_NAME_RE = re.compile(r"^[\w][\w.-]*\.(mp4|webm|png)$")
 
 # 画布尺寸/时长读取自 HTML 的 HyperFrames 约定属性（root 元素上的 data-*）
-_ATTR_RES = {
-    "width": re.compile(r'data-width="(\d+)"'),
-    "height": re.compile(r'data-height="(\d+)"'),
-    "duration": re.compile(r'data-duration="([\d.]+)"'),
-}
 _ATTR_LIMITS = {
     # 下限 32px：徽章/胶囊等小尺寸静态特效（如 520×152）不需要放大渲染凑尺寸
     "width": (32, 3840, 1920),
@@ -71,11 +70,29 @@ class FxRenderError(RuntimeError):
     """渲染失败（参数非法 / 渲染进程失败 / 无产物）"""
 
 
-_ROOT_TAG_RE = re.compile(
-    r"<(?P<tag>[a-zA-Z][\w-]*)"
-    r"(?P<attrs>(?:[^>\"]|\"[^\"]*\")*?\bdata-width\s*=\s*\"\d+\")"
-    r"(?P<rest>(?:[^>\"]|\"[^\"]*\")*)>"
-)
+class _CompositionParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.root = None
+
+    def handle_starttag(self, tag, attrs):
+        if self.root is None and any(key == "data-width" for key, _ in attrs):
+            keys = [key for key, _ in attrs]
+            if len(keys) != len(set(keys)):
+                raise FxRenderError("root 含重复属性")
+            self.root = (tag, dict(attrs), self.getpos())
+
+
+def _composition_root(html: str) -> tuple[str, dict, int]:
+    parser = _CompositionParser()
+    parser.feed(html)
+    if parser.root is None:
+        raise FxRenderError("html 的 root 元素缺少 data-width/data-height")
+    tag, attrs, (line, column) = parser.root
+    if not attrs.get("data-height"):
+        raise FxRenderError("html 的 root 元素缺少 data-height")
+    offset = sum(len(part) + 1 for part in html.split("\n")[:line - 1]) + column
+    return tag, attrs, offset
 
 
 def _prepare_html(html: str, timestamps: list[float] | None) -> str:
@@ -85,12 +102,9 @@ def _prepare_html(html: str, timestamps: list[float] | None) -> str:
     自补的 duration 至少覆盖最后一个抽帧点 +0.5s（t==duration 的帧是空白）。
     另补 <meta charset> 防中文乱码。
     """
-    match = _ROOT_TAG_RE.search(html)
-    if not match:
-        raise FxRenderError(
-            "html 的 root 元素缺少 data-width/data-height（与 add_html 约定一致）"
-        )
-    attrs = match.group("attrs") + match.group("rest")
+    tag, attrs, root_offset = _composition_root(html)
+    if timestamps is not None and not isinstance(timestamps, list):
+        raise FxRenderError("timestamps 必须是数组（秒）")
     inject = ""
     if "data-composition-id" not in attrs:
         inject += ' data-composition-id="main"'
@@ -109,7 +123,7 @@ def _prepare_html(html: str, timestamps: list[float] | None) -> str:
     if "window.__timelines" not in html and "data-no-timeline" not in attrs:
         inject += " data-no-timeline"
     if inject:
-        tag_end = match.start() + len(f"<{match.group('tag')}")
+        tag_end = root_offset + len(f"<{tag}")
         html = html[:tag_end] + inject + html[tag_end:]
     if "charset" not in html.lower():
         head = re.search(r"<head[^>]*>", html, re.IGNORECASE)
@@ -124,63 +138,52 @@ def _prepare_html(html: str, timestamps: list[float] | None) -> str:
 # （实测 3.3s/72KB，网络波动会撞 HyperFrames 10s 导航超时导致渲染失败），
 # 故渲染前替换为本地缓存的内联脚本；缓存失败则保留 CDN 引用（降级不影响正确性）。
 GSAP_CDN_SCRIPT_RE = re.compile(
-    r'<script[^>]*\bsrc="https://cdn\.jsdelivr\.net/npm/gsap@3[^"]*"[^>]*>\s*</script>',
+    r"<script\b[^>]*\bsrc\s*=\s*(?P<quote>[\"'])"
+    r"(?P<url>https://cdn\.jsdelivr\.net/npm/gsap@3\.\d+\.\d+/dist/gsap(?:\.min)?\.js)"
+    r"(?P=quote)[^>]*>\s*</script>",
     re.IGNORECASE,
 )
-_GSAP_CDN_URL = "https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"
+_GSAP_CACHE_LOCK = asyncio.Lock()
 
 
 # 渲染机 FFmpeg 媒体提取有安全策略（assertPublicHttpsUrl）：只允许 https + 公网
 # 地址，本地/内网的 http URL 在正式 render 时被拒收（VIDEO_SOURCE_UNRENDERABLE/
 # source_rejected；snapshot 走浏览器截图不受影响，所以 frames 看着正常、render
-# 必失败）。故渲染前把网关 media URL 本地化成 work_dir 内的相对路径文件
+# 必失败）。故渲染前把当前会话 mediaHandle 本地化成 work_dir 内的相对路径文件
 # （官方支持的本地媒体路径，实测可渲染）。
-MEDIA_URL_RE = re.compile(
-    r"https?://[^\s\"')]+/api/agent/media/(m-\d+-[0-9a-f]{8}\.(?:webm|mp4))"
-)
+MEDIA_HANDLE_RE = re.compile(r"(?<![\w/.-])media/(m-\d+-[0-9a-f]{32}\.(?:webm|mp4))(?![\w.-])")
 
 
-def _localize_media_sources(html: str, work_dir: Path) -> str:
-    names = MEDIA_URL_RE.findall(html)
-    if not names:
-        return html
-    media_dir = config.AGENT_DATA_DIR / "media"
-    local_names: set[str] = set()
-    for name in set(names):
+def _localize_media_sources(html: str, work_dir: Path, session_id: str) -> str:
+    media_dir = config.AGENT_DATA_DIR / "media" / session_id
+    for name in set(MEDIA_HANDLE_RE.findall(html)):
         source = media_dir / name
-        if not source.is_file():
-            continue
+        if not source.is_file() or source.is_symlink():
+            raise FxRenderError(f"素材句柄不存在、已过期或不属于当前会话: media/{name}")
         dest_dir = work_dir / "media"
         dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / name
-        if not dest.is_file():
-            shutil.copy2(source, dest)
-        local_names.add(name)
-
-    def _sub(match: re.Match) -> str:
-        name = match.group(1)
-        return f"media/{name}" if name in local_names else match.group(0)
-
-    return MEDIA_URL_RE.sub(_sub, html)
+        try:
+            os.link(source, dest_dir / name)
+        except OSError:
+            shutil.copy2(source, dest_dir / name)
+    return html
 
 
 async def _inline_gsap_cdn(html: str) -> str:
-    if not GSAP_CDN_SCRIPT_RE.search(html):
-        return html
-    cache = config.AGENT_DATA_DIR / "vendor" / "gsap.min.js"
-    if not cache.is_file():
+    scripts = {}
+    for url in {match.group("url") for match in GSAP_CDN_SCRIPT_RE.finditer(html)}:
+        cache = config.AGENT_DATA_DIR / "vendor" / f"gsap-{hashlib.sha256(url.encode()).hexdigest()}.js"
         try:
-            await asyncio.to_thread(_download_file, _GSAP_CDN_URL, cache)
+            async with _GSAP_CACHE_LOCK:
+                if not cache.is_file():
+                    await asyncio.to_thread(_download_file, url, cache)
+                scripts[url] = await asyncio.to_thread(cache.read_text, encoding="utf-8")
         except Exception as e:
             logger.warning(f"GSAP 本地缓存失败，保留 CDN 引用: {type(e).__name__}: {e}")
-            return html
-    try:
-        script = cache.read_text(encoding="utf-8")
-    except OSError as e:
-        logger.warning(f"GSAP 缓存读取失败，保留 CDN 引用: {e}")
-        return html
-    inline = f"<script>{script}</script>"
-    return GSAP_CDN_SCRIPT_RE.sub(lambda _: inline, html)
+    return GSAP_CDN_SCRIPT_RE.sub(
+        lambda match: f"<script>{scripts[match.group('url')]}</script>"
+        if match.group("url") in scripts else match.group(0), html
+    )
 
 
 def _download_file(url: str, dest: Path) -> None:
@@ -191,21 +194,33 @@ def _download_file(url: str, dest: Path) -> None:
     # 下载失败，上层降级为保留 CDN 引用，不影响正确性。
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(dest.name + ".tmp")
-    with opener.open(url, timeout=20) as resp:
-        tmp.write_bytes(resp.read())
-    tmp.replace(dest)
+    tmp = dest.with_name(f"{dest.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with opener.open(url, timeout=20) as resp:
+            tmp.write_bytes(resp.read())
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _parse_composition(html: str) -> tuple[int, int, float]:
+    _, attrs, _ = _composition_root(html)
     values: dict[str, float] = {}
-    for key, pattern in _ATTR_RES.items():
-        lo, hi, default = _ATTR_LIMITS[key]
-        match = pattern.search(html)
-        value = float(match.group(1)) if match else default
-        if not lo <= value <= hi:
+    for key, (lo, hi, default) in _ATTR_LIMITS.items():
+        try:
+            value = float(attrs.get(f"data-{key}", default))
+        except (TypeError, ValueError):
+            raise FxRenderError(f"HTML 中 data-{key} 不是有效数值") from None
+        if not lo <= value <= hi or (key != "duration" and not value.is_integer()):
             raise FxRenderError(f"HTML 中 data-{key}={value:g} 超出允许范围 {lo}~{hi}")
         values[key] = value
+    try:
+        fps = float(attrs.get("data-fps", 30))
+        start = float(attrs.get("data-start", 0))
+    except (TypeError, ValueError):
+        raise FxRenderError("data-fps/data-start 不是有效数值") from None
+    if not 1 <= fps <= 60 or start != 0:
+        raise FxRenderError("data-fps 必须在 1~60 之间，root data-start 必须为 0")
     return int(values["width"]), int(values["height"]), values["duration"]
 
 
@@ -232,24 +247,35 @@ async def render_fx(
     if len(html.encode("utf-8")) > MAX_HTML_BYTES:
         raise FxRenderError(f"html 超过 {MAX_HTML_BYTES // 1024}KB 上限")
     html = _prepare_html(html, timestamps if format == "frames" else None)
-    html = await _inline_gsap_cdn(html)
     width, height, duration = _parse_composition(html)
     if format == "frames":
         at_list = _validate_timestamps(timestamps, duration)
 
     job_id = f"fx-{int(time.time())}-{uuid.uuid4().hex[:8]}"
     work_dir = config.AGENT_DATA_DIR / "fx" / session_id / job_id
-    work_dir.mkdir(parents=True, exist_ok=True)
-    html = _localize_media_sources(html, work_dir)
-    (work_dir / "index.html").write_text(html, encoding="utf-8")
-
-    if format == "video":
-        async with _RENDER_SEMAPHORE:
-            stdout = await _run_render(work_dir)
-    else:
-        at = "0" if format == "image" else ",".join(f"{t:.2f}" for t in at_list)
-        async with _SNAPSHOT_SEMAPHORE:
-            stdout = await _run_snapshot(work_dir, at=at)
+    semaphore = _RENDER_SEMAPHORE if format == "video" else _SNAPSHOT_SEMAPHORE
+    async with _render_slot(semaphore):
+        work_dir.mkdir(parents=True, exist_ok=True)
+        _ACTIVE_JOBS.add(work_dir)
+        try:
+            html = await _inline_gsap_cdn(html)
+            localize = asyncio.create_task(asyncio.to_thread(_localize_media_sources, html, work_dir, session_id))
+            try:
+                html = await asyncio.shield(localize)
+            except asyncio.CancelledError:
+                await localize
+                raise
+            (work_dir / "index.html").write_text(html, encoding="utf-8")
+            if format == "video":
+                stdout = await _run_render(work_dir)
+            else:
+                at = "0" if format == "image" else ",".join(f"{t:.2f}" for t in at_list)
+                stdout = await _run_snapshot(work_dir, at=at)
+        except BaseException:
+            await asyncio.to_thread(shutil.rmtree, work_dir, True)
+            raise
+        finally:
+            _ACTIVE_JOBS.discard(work_dir)
 
     if format == "image":
         # 按文件名排序：snapshot 产物命名 frame-NN-at-<t>s.png（零填充序号），
@@ -260,7 +286,7 @@ async def render_fx(
             raise FxRenderError(f"渲染未产出 PNG。渲染日志尾部：\n{tail}")
         # 预览图放在 work_dir 而不是 renders/：它只给模型看，不必经静态路由暴露给浏览器
         preview = work_dir / "preview.png"
-        preview_ok = _make_preview(frames[-1], preview)
+        preview_ok = await asyncio.to_thread(_make_preview, frames[-1], preview)
         return {
             "jobId": job_id,
             "fileName": frames[-1].name,
@@ -277,16 +303,18 @@ async def render_fx(
         if not frames:
             tail = "\n".join(stdout.splitlines()[-15:])
             raise FxRenderError(f"渲染未产出 PNG。渲染日志尾部：\n{tail}")
+        if len(frames) != len(at_list):
+            raise FxRenderError(f"抽帧数量不符：请求 {len(at_list)}，实际 {len(frames)}，不能可靠标注时间")
         preview_paths: list[str] = []
         if len(frames) > PREVIEW_SINGLE_MAX:
             sheet = work_dir / "preview-sheet.png"
             labels = [f"t={t:.2f}s" for t in at_list]
-            if _make_contact_sheet(frames, labels, sheet):
+            if await asyncio.to_thread(_make_contact_sheet, frames, labels, sheet):
                 preview_paths.append(str(sheet))
         else:
             for i, frame in enumerate(frames):
                 preview = work_dir / f"preview-{i}.png"
-                if _make_preview(frame, preview):
+                if await asyncio.to_thread(_make_preview, frame, preview):
                     preview_paths.append(str(preview))
         return {
             "jobId": job_id,
@@ -326,9 +354,10 @@ def _validate_timestamps(timestamps: list[float] | None, duration: float) -> lis
     for t in timestamps:
         if isinstance(t, bool) or not isinstance(t, (int, float)):
             raise FxRenderError(f"timestamps 含非法值 {t!r}")
-        if not 0 <= t <= duration:
-            raise FxRenderError(f"timestamps 中 {t:g} 超出 0~{duration:g} 秒")
-        values.add(round(float(t), 2))
+        rounded = round(float(t), 2)
+        if not 0 <= t < duration or not rounded < duration:
+            raise FxRenderError(f"timestamps 中 {t:g} 不在 [0, {duration:g}) 秒内")
+        values.add(rounded)
     if len(values) > FRAMES_MAX:
         raise FxRenderError(f"timestamps 最多 {FRAMES_MAX} 个（got {len(values)}）")
     return sorted(values)
@@ -402,51 +431,95 @@ def _make_contact_sheet(frames: list[Path], labels: list[str], dest: Path) -> bo
         return False
 
 
-async def _run_snapshot(work_dir: Path, at: str = "0") -> str:
-    """snapshot 截取指定时间点的帧为 PNG（透明背景保留），秒级完成"""
-    cmd = [
-        "npx",
-        "--yes",
-        f"hyperframes@{config.FX_HYPERFRAMES_VERSION}",
-        "snapshot",
-        "--no-end",
-        "--at",
-        at,
-        "-o",
-        str(work_dir / "renders"),
-    ]
+_WAITING_JOBS = 0
+_ACTIVE_JOBS: set[Path] = set()
+_ACTIVE_PROCESSES: set[asyncio.subprocess.Process] = set()
+
+
+@asynccontextmanager
+async def _render_slot(semaphore: asyncio.Semaphore):
+    global _WAITING_JOBS
+    if _WAITING_JOBS >= 8:
+        raise FxRenderError("渲染队列已满，请稍后重试")
+    _WAITING_JOBS += 1
+    try:
+        try:
+            await asyncio.wait_for(semaphore.acquire(), config.FX_QUEUE_TIMEOUT_SECONDS)
+        except TimeoutError:
+            raise FxRenderError("等待渲染资源超时，请稍后重试") from None
+    finally:
+        _WAITING_JOBS -= 1
+    try:
+        yield
+    finally:
+        semaphore.release()
+
+
+async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
+    groups = {proc.pid}
+    # Chrome 由 Puppeteer detached 启动，必须一并回收独立进程组。
+    ps = await asyncio.create_subprocess_exec(
+        "ps", "-axo", "pid=,ppid=,pgid=", stdout=asyncio.subprocess.PIPE
+    )
+    output, _ = await ps.communicate()
+    rows = [tuple(map(int, row.split())) for row in output.splitlines() if len(row.split()) == 3]
+    descendants = {proc.pid}
+    while True:
+        children = {pid for pid, parent, _ in rows if parent in descendants}
+        if children <= descendants:
+            break
+        descendants.update(children)
+    groups.update(group for pid, _, group in rows if pid in descendants and group == pid)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for group in groups:
+            try:
+                os.killpg(group, sig)
+            except ProcessLookupError:
+                pass
+        if sig == signal.SIGTERM:
+            await asyncio.sleep(0.5)
+    await proc.wait()
+
+
+async def close_render_processes() -> None:
+    await asyncio.gather(*(_terminate_process(proc) for proc in list(_ACTIVE_PROCESSES)))
+
+
+async def _run_hyperframes(work_dir: Path, args: list[str]) -> str:
+    cli = Path(__file__).resolve().parent.parent / "node_modules/hyperframes/bin/hyperframes.mjs"
+    if not cli.is_file():
+        raise FxRenderError("HyperFrames 未安装，请在 agent-gateway 执行 npm ci")
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=str(work_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            env={
-                **os.environ,
-                "HF_VIDEO_COVERAGE_THRESHOLD": config.FX_VIDEO_COVERAGE_THRESHOLD,
-            },
+            "node", str(cli), *args, cwd=str(work_dir), start_new_session=True,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            env={**os.environ, "HF_VIDEO_COVERAGE_THRESHOLD": config.FX_VIDEO_COVERAGE_THRESHOLD},
         )
     except FileNotFoundError as e:
-        raise FxRenderError(f"无法启动 npx（渲染机需要 Node.js 环境）: {e}") from e
+        raise FxRenderError("无法启动 Node.js 渲染进程") from e
+    _ACTIVE_PROCESSES.add(proc)
+    communication = asyncio.create_task(proc.communicate())
     try:
-        stdout, _ = await asyncio.wait_for(
-            proc.communicate(), timeout=config.FX_RENDER_TIMEOUT_SECONDS
-        )
-    except TimeoutError:
-        proc.kill()
-        raise FxRenderError(
-            f"渲染超时（>{config.FX_RENDER_TIMEOUT_SECONDS:.0f}s），已终止"
-        ) from None
-    except asyncio.CancelledError:
-        # 工具调用被取消（如用户中断本轮对话）时杀掉渲染进程，
-        # 否则子进程会继续占着渲染信号量跑到超时
-        proc.kill()
-        raise
+        stdout, _ = await asyncio.wait_for(asyncio.shield(communication), config.FX_RENDER_TIMEOUT_SECONDS)
+    except (TimeoutError, asyncio.CancelledError) as error:
+        await _terminate_process(proc)
+        await communication
+        if isinstance(error, asyncio.CancelledError):
+            raise
+        raise FxRenderError(f"渲染超时（>{config.FX_RENDER_TIMEOUT_SECONDS:.0f}s），已终止进程树") from None
+    finally:
+        _ACTIVE_PROCESSES.discard(proc)
     text = stdout.decode("utf-8", "replace")
     if proc.returncode != 0:
         tail = "\n".join(text.splitlines()[-15:])
         raise FxRenderError(f"渲染进程失败（exit={proc.returncode}）：\n{tail}")
     return text
+
+
+async def _run_snapshot(work_dir: Path, at: str = "0") -> str:
+    return await _run_hyperframes(work_dir, [
+        "snapshot", "--no-end", "--at", at, "-o", str(work_dir / "renders"),
+    ])
 
 
 # job 目录名 fx-<epoch>-<rand> 内嵌创建时间戳，清理时直接解析，不依赖 mtime
@@ -464,7 +537,7 @@ def cleanup_fx_artifacts(max_age_seconds: float, now: float | None = None) -> in
         if not job_dir.is_dir():
             continue
         match = _JOB_TS_RE.match(job_dir.name)
-        if not match or int(match.group(1)) >= cutoff:
+        if not match or int(match.group(1)) >= cutoff or job_dir in _ACTIVE_JOBS:
             continue
         try:
             shutil.rmtree(job_dir)
@@ -475,62 +548,15 @@ def cleanup_fx_artifacts(max_age_seconds: float, now: float | None = None) -> in
 
 
 async def warmup_hyperframes() -> None:
-    """启动时预热 npx 缓存（fire-and-forget），避免首个渲染任务撞上包安装"""
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "npx",
-            "--yes",
-            f"hyperframes@{config.FX_HYPERFRAMES_VERSION}",
-            "--version",
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await asyncio.wait_for(proc.communicate(), timeout=120)
-    except Exception as e:
-        logger.warning(f"HyperFrames 预热失败（不影响后续渲染，首个任务会自行安装）: {e}")
+        version = await _run_hyperframes(config.AGENT_DATA_DIR, ["--version"])
+        logger.info(f"HyperFrames 就绪: {version.strip()}")
+    except FxRenderError as e:
+        logger.warning(f"HyperFrames 启动检查失败: {e}")
 
 
 async def _run_render(work_dir: Path) -> str:
-    cmd = [
-        "npx",
-        "--yes",
-        f"hyperframes@{config.FX_HYPERFRAMES_VERSION}",
-        "render",
-        "--quiet",
-        # WebM = VP9 + alpha：页面透明背景直接成为视频透明通道；
-        # 帧率取 root 的 data-fps（agent 按项目 fps 填），缺省 30
-        "--format",
-        "webm",
-        "-o",
-        str(work_dir / "renders" / VIDEO_FILE_NAME),
-    ]
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=str(work_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            env={
-                **os.environ,
-                "HF_VIDEO_COVERAGE_THRESHOLD": config.FX_VIDEO_COVERAGE_THRESHOLD,
-            },
-        )
-    except FileNotFoundError as e:
-        raise FxRenderError(f"无法启动 npx（渲染机需要 Node.js 环境）: {e}") from e
-    try:
-        stdout, _ = await asyncio.wait_for(
-            proc.communicate(), timeout=config.FX_RENDER_TIMEOUT_SECONDS
-        )
-    except TimeoutError:
-        proc.kill()
-        raise FxRenderError(
-            f"渲染超时（>{config.FX_RENDER_TIMEOUT_SECONDS:.0f}s），已终止"
-        ) from None
-    except asyncio.CancelledError:
-        proc.kill()
-        raise
-    text = stdout.decode("utf-8", "replace")
-    if proc.returncode != 0:
-        tail = "\n".join(text.splitlines()[-15:])
-        raise FxRenderError(f"渲染进程失败（exit={proc.returncode}）：\n{tail}")
-    return text
+    return await _run_hyperframes(work_dir, [
+        "render", "--quiet", "--format", "webm",
+        "-o", str(work_dir / "renders" / VIDEO_FILE_NAME),
+    ])

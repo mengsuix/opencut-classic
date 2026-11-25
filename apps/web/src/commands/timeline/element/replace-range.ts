@@ -3,7 +3,9 @@ import {
 	createElementSelectionResult,
 	type CommandResult,
 } from "@/commands/base-command";
-import type { SceneTracks, TimelineElement } from "@/timeline";
+import type { SceneTracks, TimelineElement, VideoElement } from "@/timeline";
+import type { MediaAsset } from "@/media/types";
+import { storageService } from "@/services/storage/service";
 import { generateUUID } from "@/utils/id";
 import { EditorCore } from "@/core";
 import { isRetimableElement } from "@/timeline";
@@ -17,6 +19,107 @@ import {
 	subMediaTime,
 	ZERO_MEDIA_TIME,
 } from "@/wasm";
+
+export function sliceVideoElement({
+	element,
+	start,
+	end,
+}: {
+	element: VideoElement;
+	start: MediaTime;
+	end: MediaTime;
+}): VideoElement {
+	const localStart = subMediaTime({ a: start, b: element.startTime });
+	const localEnd = subMediaTime({ a: end, b: element.startTime });
+	const sourceAt = (clipTime: MediaTime) => element.freeze ? ZERO_MEDIA_TIME : roundMediaTime({
+		time: getSourceSpanAtClipTime({
+			clipTime,
+			retime: element.retime,
+			animations: element.animations,
+		}),
+	});
+	const sourceStart = sourceAt(localStart);
+	const sourceEnd = sourceAt(localEnd);
+	const totalSource = sourceAt(element.duration);
+	const first = splitAnimationsAtTime({
+		animations: element.animations,
+		splitTime: localStart,
+		shouldIncludeSplitBoundary: true,
+	});
+	const second = splitAnimationsAtTime({
+		animations: first.rightAnimations,
+		splitTime: subMediaTime({ a: end, b: start }),
+		shouldIncludeSplitBoundary: true,
+	});
+	return {
+		...element,
+		id: localStart === 0 ? element.id : generateUUID(),
+		startTime: start,
+		duration: subMediaTime({ a: end, b: start }),
+		trimStart: addMediaTime({ a: element.trimStart, b: sourceStart }),
+		trimEnd: addMediaTime({
+			a: element.trimEnd,
+			b: subMediaTime({ a: totalSource, b: sourceEnd }),
+		}),
+		animations: shiftTimeRemapChannelValues({
+			animations: second.leftAnimations,
+			offsetSeconds: -sourceStart / TICKS_PER_SECOND,
+		}),
+	};
+}
+
+export class PlaceFxCommand extends Command {
+	public skipRipple = true;
+	private beforeAssets: MediaAsset[];
+	private beforeTracks: SceneTracks;
+	private persistence: Promise<void> = Promise.resolve();
+	private executed = false;
+
+	constructor(private prepared: {
+		editor: EditorCore;
+		projectId: string;
+		tracks: SceneTracks;
+		asset: MediaAsset;
+		elementRef: { trackId: string; elementId: string };
+	}) {
+		super();
+		this.beforeAssets = prepared.editor.media.getAssets();
+		this.beforeTracks = prepared.editor.scenes.getActiveScene().tracks;
+		this.historyDetail = prepared.asset.name;
+	}
+
+	execute(): CommandResult {
+		const { editor, tracks, asset, elementRef } = this.prepared;
+		try {
+			editor.media.setAssets({ assets: [...this.beforeAssets, asset] });
+			editor.timeline.updateTracks(tracks);
+		} catch (error) {
+			editor.media.setAssets({ assets: this.beforeAssets });
+			editor.timeline.updateTracks(this.beforeTracks);
+			throw error;
+		}
+		if (this.executed) this.queueIndexUpdate({ indexed: true });
+		this.executed = true;
+		return createElementSelectionResult([elementRef]);
+	}
+
+	undo(): Promise<void> {
+		const { editor } = this.prepared;
+		editor.media.setAssets({ assets: this.beforeAssets });
+		editor.timeline.updateTracks(this.beforeTracks);
+		return this.queueIndexUpdate({ indexed: false });
+	}
+
+	private queueIndexUpdate({ indexed }: { indexed: boolean }): Promise<void> {
+		const { projectId, asset } = this.prepared;
+		this.persistence = this.persistence.then(() => storageService.setMediaAssetIndexed({
+			projectId, mediaAsset: asset, indexed,
+		})).catch((error) => {
+			console.error("Failed to persist fx media index:", error);
+		});
+		return this.persistence;
+	}
+}
 
 /**
  * Replace range: cut [rangeStart, rangeEnd) out of an element and drop a new

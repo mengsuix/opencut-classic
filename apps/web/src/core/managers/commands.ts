@@ -93,7 +93,7 @@ export class CommandManager {
 	}): Command {
 		const targets = this.describeTargets(command);
 		const beforeTracks =
-			this.isRippleEnabled || forceRipple
+			!command.skipRipple && (this.isRippleEnabled || forceRipple)
 				? (this.editor.scenes.getActiveSceneOrNull()?.tracks ?? null)
 				: null;
 		const previousSelection = this.getSelectionSnapshot();
@@ -160,7 +160,7 @@ export class CommandManager {
 			return undefined;
 		}
 
-		const beforeTracks = this.isRippleEnabled
+		const beforeTracks = this.isRippleEnabled && !entry.command.skipRipple
 			? (this.editor.scenes.getActiveSceneOrNull()?.tracks ?? null)
 			: null;
 		const previousSelection = this.getSelectionSnapshot();

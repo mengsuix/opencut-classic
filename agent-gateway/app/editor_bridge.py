@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi import WebSocket, WebSocketDisconnect
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
-from . import auth, config, db, fx_catalog, fx_render, route_judge, visual_judge
+from . import auth, db, fx_catalog, fx_render, route_judge, visual_judge
 # 注：fx_render 是内部渲染模块（HyperFrames 封装），agent 侧暴露的工具名为 add_media。
 
 logger = logging.getLogger("agent-gateway.bridge")
@@ -34,6 +34,7 @@ MAX_SUPPLY_WINDOW_SECONDS = 5
 COMMAND_TIMEOUTS: dict[str, float] = {
     "subtitles.transcribe": 900,
     "media.import": 600,
+    "fx.place": 600,
     "export.start": 1800,
     # 批量抽帧逐帧离屏渲染，24 帧在复杂工程上可能超过默认 120s
     "preview.capture_sequence": 300,
@@ -47,8 +48,6 @@ COMMAND_TIMEOUTS: dict[str, float] = {
 _editor_sockets: dict[str, WebSocket] = {}
 # session_id -> hello 信息（projectId / projectName）
 _editor_info: dict[str, dict] = {}
-# session_id -> 产物下载用对外 base url（从编辑器连接的 Host 头推导）
-_editor_base_urls: dict[str, str] = {}
 # request_id -> (future, timer, 下发请求的那条编辑器 WS)
 _pending: dict[str, tuple[asyncio.Future, asyncio.TimerHandle, WebSocket]] = {}
 _request_seq = 0
@@ -56,19 +55,6 @@ _request_seq = 0
 
 class EditorNotConnectedError(RuntimeError):
     pass
-
-
-def _derive_base_url(websocket: WebSocket) -> str:
-    """产物下载用对外地址：配置优先，否则从编辑器连接的 Host 头推导"""
-    if config.FX_PUBLIC_BASE_URL:
-        return config.FX_PUBLIC_BASE_URL
-    host = websocket.headers.get("host", "")
-    if not host:
-        return ""
-    scheme = (
-        "https" if websocket.headers.get("x-forwarded-proto") == "https" else "http"
-    )
-    return f"{scheme}://{host}"
 
 
 async def call_editor(
@@ -192,8 +178,10 @@ def _state_digest(state) -> dict | None:
 
 def _classify_command(command: str, args: dict) -> str:
     verb = command.split(".", 1)[-1]
-    if verb.startswith(("list", "get", "read", "describe")) or verb == "status":
+    if command == "html.preview" or verb.startswith(("list", "get", "read", "describe")) or verb == "status":
         return "read"
+    if command == "fx.place":
+        return "added" if args.get("mode") == "overlay" else "modified"
     if command == "code_render.apply" and args.get("mode") == "generator":
         return "added"
     if verb.startswith(("remove", "delete")) or verb in ("clear",):
@@ -629,10 +617,9 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
     @tool(
         "supply_media_window",
         "把视频素材的一个时间窗口（在编辑器浏览器内）转码成小 WebM 上传到 gateway，"
-        "返回渲染机（add_media HTML 里的 <video src>）可拉取的 URL。这是渲染机拿到"
-        "原视频真实画面的唯一途径（剪辑窗口烘焙：转场/剪切）——mediaAssets 的 url 字段"
-        "是浏览器本地 blob URL，渲染机访问不了，必须走本工具。窗口已预先切好，返回的 "
-        "URL 不需要 #t= 片段；它恰好播放请求的窗口。start/end 用素材"
+        "返回当前会话的 mediaHandle，原样用作 add_media HTML 的 video/audio src。"
+        "mediaAssets 的 blob URL 无法在渲染机访问，必须走本工具。窗口已预先切好，"
+        "不需要 #t= 片段；它恰好播放请求的窗口。start/end 用素材"
         "自身时间轴的秒数（从时间线坐标经元素的 timeRange + 素材源偏移换算）。窗口保持 "
         "≤1.5s（转场的前后两半各一段），以限制烘焙 HTML 的帧缓存内存。音频看返回的 "
         "hasAudio：true 表示窗口段带原音轨（Opus），烘焙片段要嵌回原位替换时间线区段时，"
@@ -666,7 +653,7 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
         asset_id = args.get("id")
         if not isinstance(asset_id, str) or not asset_id:
             return _error("缺少必填参数: id")
-        payload = {"id": asset_id}
+        payload = {"id": asset_id, "sessionId": session_id}
         for key in ("start", "end"):
             value = args.get(key)
             if not isinstance(value, (int, float)) or isinstance(value, bool):
@@ -691,9 +678,50 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
         return _text(
             {
                 k: (result or {}).get(k)
-                for k in ("id", "url", "duration", "width", "uploadedBytes", "hasAudio")
+                for k in ("id", "mediaHandle", "duration", "width", "uploadedBytes", "hasAudio")
             }
         )
+
+    @tool(
+        "preview_html",
+        "用编辑器自身 HTML 引擎离屏预览（不修改时间线/素材/preset）。活 HTML 交付前用本工具"
+        "验收，静态裁剪、CSS/GSAP 动画与最终交付一致；不要用 add_media 的 Chrome 截图替代。"
+        "timestamps 为源局部秒，默认 [0]，最多 4 个。返回图片句柄供 judge_visual；落位后仍需"
+        "get_preview_frame 检查最终合成图。",
+        {
+            "type": "object",
+            "properties": {
+                "html": {"type": "string"},
+                "params": {"type": "object"},
+                "timestamps": {"type": "array", "items": {"type": "number"}, "minItems": 1, "maxItems": 4},
+            },
+            "required": ["html"],
+        },
+    )
+    async def preview_html_tool(args):
+        html = args.get("html")
+        if not isinstance(html, str) or not html.strip():
+            return _error("缺少必填参数: html")
+        try:
+            result = await call_editor(session_id, "html.preview", args)
+        except Exception as e:
+            return _error(str(e))
+        images, frames = [], []
+        for frame in (result or {}).get("frames", []):
+            data_url = frame.get("dataUrl", "")
+            if not data_url.startswith("data:image/") or "," not in data_url:
+                return _error("HTML 预览没有返回有效图片")
+            mime = data_url[5:data_url.index(";")]
+            data = data_url.split(",", 1)[1]
+            images.append({"type": "image", "data": data, "mimeType": mime})
+            frames.append({**{key: value for key, value in frame.items() if key != "dataUrl"},
+                           "imageHandle": _register_image(data, mime)})
+        if not images:
+            return _error("HTML 预览没有返回可验收图片")
+        meta = {key: value for key, value in result.items() if key != "frames"}
+        meta["frames"] = frames
+        meta["imageHandles"] = [frame["imageHandle"] for frame in frames]
+        return {"content": [{"type": "text", "text": json.dumps(meta, ensure_ascii=False)}, *images]}
 
     # ------------------------------------------------------------------
     # add_media：独立渲染素材工具，与 add_html 平级。add_html 产活特效元素
@@ -704,40 +732,17 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
     # ------------------------------------------------------------------
     @tool(
         "add_media",
-        "把自包含 HTML/CSS 合成无头渲染（HyperFrames，帧精确的 CSS/WAAPI/GSAP 动画）成"
-        "媒体素材。与 timeline.add_html 平级——按产物形态选型：add_html 产活特效元素"
-        "（文字经 data-param 可编辑、编辑器内 DOM/CSS/GSAP 动画、成本近零）；add_media "
-        "产固定像素——透明背景 VP9-alpha WebM 视频（或 PNG），作为生成特效素材导入"
-        "（显示在特效面板的生成区，不进素材库）——仅用于实时后端无法表达、实测性能不足，"
-        "或用户明确需要固定媒体素材的情况。Canvas2D 像素合成与 A/B 转场优先 code_render，"
-        "不因 DOM 序列化留不住 Canvas 像素就改用本工具。"
-        "迭代流程：先写 HTML，再用 format \"frames\"（动画）或 \"image\"（静态）迭代——"
-        "每轮秒级、无头、透明背景、零工程污染；预览图带回 imageHandle 字段，可直接喂给 "
-        "judge_visual。frames/image 通过评审后才渲染 format \"video\"（1~3 分钟），并按"
-        "返回的 next 步骤导入。"
-        "HTML：一份完整自包含文档，root 元素带 data-width=\"<px>\" data-height=\"<px>\""
-        "（渲染视口），页面背景透明；有中文文字加 <meta charset=\"utf-8\">。HyperFrames "
-        "契约属性（data-composition-id/data-start/data-duration/data-no-timeline）缺失时"
-        "自动补齐——动画内容自己加 data-duration=\"<秒>\"（默认 5s）。动画：CSS "
-        "@keyframes（有限循环次数 + animation-fill-mode:both）或一条 paused GSAP "
-        "timeline 注册为 window.__timelines[\"main\"]（契约同 add_html；禁 repeat:-1、"
-        "禁 Math.random/Date.now）。data-width/data-height 设为项目画布尺寸（见 "
-        "get_editor_state），内容摆在它应出现在画面的位置——渲染产物 1:1 落到时间线；"
-        "小画布（如 520x152 徽标）插入时会被 contain 放大。"
-        "例外：为 timeline.add_html 交付做的 frames/image 预览迭代，直接按 add_html 的"
-        "声明框（特效自身尺寸）渲染，通过后同一份 HTML 原样交付 add_html。"
-        "格式：\"frames\"——默认取时长 0.2/0.5/0.8 处的关键帧，或显式 \"timestamps\""
-        "（最多 12 个；避开 t=0 与 t==duration，两者可能是空白帧），超过 4 帧拼成一张"
-        "联系表返回；\"image\"——t=0 的静态 PNG；\"video\"（默认）——动画透明背景 "
-        "WebM（普通 video 元素合成，无需混合模式）。"
-        "视频帧源：要把真实画面烘进产物（如跨剪切点的转场片段），先对每个素材窗口"
-        "（A 尾段 + B 首段）调 supply_media_window 拿渲染机可访问的 URL，再以声明式 "
-        "<video src=\"<供给 url>\" data-start data-duration muted playsinline> 嵌入"
-        "（窗口已切好，不需要 #t=）。HyperFrames 托管媒体播放——绝不加 crossorigin、"
-        "绝不调 play/pause/seek、也绝不自己把帧预解码进离屏 canvas；渲染机提取真实帧"
-        "并合成。每个 video 包一层不带时间的 wrapper 做运动（lint 拒绝带时间的 video "
-        "嵌在带时间的祖先里）。"
-        "渲染出的烘焙片段是不透明满幅画面：必须嵌回原轨道原位，不要放叠加轨道盖住。",
+        "把自包含 HTML 烘焙成固定素材（HyperFrames）：透明 VP9-alpha WebM 或 PNG。"
+        "仅用于实时后端能力不足、实测性能不足或用户明确要求固定素材；Canvas2D 像素合成"
+        "与 A/B 转场优先 code_render。活 HTML 必须用 preview_html 在编辑器引擎预览。"
+        "固定素材先 format:'frames'/'image' 验收，再 format:'video' 渲染，通过 fx.place 落位。"
+        "root 带 data-width/data-height，固定素材按项目画布尺寸设计；data-duration 默认 5 秒，"
+        "data-fps 为项目帧率（1~60）。缺少 HyperFrames root 契约属性时自动补齐。"
+        "CSS 动画有限循环、fill-mode:both；GSAP 为 paused timeline，注册 window.__timelines[\"main\"]。"
+        "frames 最多 12 个时间点（不含结束点），超过 4 帧返回联系表；image 取 t=0。"
+        "真实画面先 supply_media_window 得 mediaHandle，原样用作 video/audio src，本机会话隔离解析。"
+        "媒体播放由框架托管；video muted，需要原声时另放同 src 的 audio（仅 hasAudio=true）。"
+        "烘焙真实画面必须 fx.place mode:'replace' 替换原区段，不能叠加遮盖。",
         {
             "type": "object",
             "properties": {
@@ -801,11 +806,10 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
                     "附带图片是本次渲染在多个时间点的关键帧（按时间顺序排列；帧数多于 4 时"
                     "拼成一张联系表，每格上方标注时间点），不是参考图；已登记 imageHandle，"
                     "可直接传 judge_visual 的 imageHandles 与参考图对比。"
-                    "与目标不一致就改 HTML 后仍以 format:'frames' 重新渲染（秒级）继续迭代，"
-                    "预览不决定交付路径：若交付活 HTML 特效，通过后将同一份 HTML 交给 "
-                    "timeline.add_html，不渲染 video；只有已选定固定媒体素材交付时，才用 "
-                    "format:'video' 正式渲染并导入。实时 code_render 转场继续在编辑器内实现，"
-                    "用 get_preview_frame/get_preview_sequence 核验。"
+                    "与目标不一致就改 HTML 后仍以 format:'frames' 继续迭代。"
+                    "这是烘焙引擎预览，不能代替活 HTML 验收；活 HTML 用 preview_html，"
+                    "实时 code_render 用 get_preview_frame/get_preview_sequence。"
+                    "固定素材通过后 format:'video' 出片，再用 fx.place 落位。"
                 ),
             }
             return {
@@ -814,43 +818,12 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
                     *images,
                 ]
             }
-        base = _editor_base_urls.get(session_id, "")
-        if not base:
-            return _error(
-                "无法确定 Gateway 对外地址（编辑器未通过 WebSocket 连接）。"
-                "请在 Gateway 配置 FX_PUBLIC_BASE_URL 后重试。"
-            )
-        url = (
-            f"{base}/api/agent/sessions/{session_id}"
-            f"/fx/{result['jobId']}/{result['fileName']}"
-        )
-        if result["kind"] == "image":
-            next_steps = (
-                "确认附带预览图与目标一致后：若交付活 HTML 特效，直接将同一份 HTML 交给 "
-                "timeline.add_html，不导入固定图片；只有已选定固定图片交付时执行以下步骤："
-                '第一步：execute_command 执行 media.import（参数 name + url + ephemeral:true，产物进特效面板生成区、不进素材库），记录返回的 asset id；'
-                '第二步：execute_command 执行 timeline.add_track（参数 type:"video"）新建 overlay 视频轨道，记录返回的 trackId；'
-                "第三步：execute_command 执行 timeline.insert_element，element 为 "
-                "{type:'image', mediaId: assetId, startTime, duration}，"
-                "placement 用 {mode:'explicit', trackId}（显式落到刚建的 overlay 轨道，"
-                "不要放 main 轨道，不要省略 trackId 用 auto——image/video 元素只能放 video 类轨道），无需混合模式"
-            )
-        else:
-            next_steps = (
-                '第一步：execute_command 执行 media.import（参数 name + url + ephemeral:true，产物进特效面板生成区、不进素材库），记录返回的 asset id；'
-                '第二步：execute_command 执行 timeline.add_track（参数 type:"video"）新建 overlay 视频轨道，记录返回的 trackId；'
-                "第三步：execute_command 执行 timeline.insert_element，element 为 "
-                "{type:'video', mediaId: assetId, startTime, duration}"
-                "（视频自带透明通道，无需混合模式），"
-                "placement 用 {mode:'explicit', trackId}（显式落到刚建的 overlay 轨道，"
-                "不要放 main 轨道，不要省略 trackId 用 auto——image/video 元素只能放 video 类轨道）。"
-                "例外：烘焙转场片段（嵌入了 supply_media_window 真实画面的不透明满幅片段）不走"
-                "第二、三步，导入后嵌回原轨道原位，不要放到叠加轨道遮盖"
-            )
-        next_steps += (
-            "。落位尺寸：若 HTML 的 data-width/data-height 与项目画布尺寸一致，"
-            "插入后即为设计稿位置，无需调 transform；不一致时用 timeline.update_elements "
-            "设 transform.scaleX/scaleY/positionX/positionY 调整"
+        url = f"/api/agent/sessions/{session_id}/fx/{result['jobId']}/{result['fileName']}"
+        next_steps = (
+            "执行 fx.place 一次完成导入和落位（参数 url、name、startTime、duration、mode）。"
+            "透明叠加用 mode:'overlay'；烘焙真实画面用 mode:'replace'，同时传原元素的 "
+            "elements:[{trackId,elementId}]，精确替换原区段，不改邻居时间。"
+            "活 HTML 必须用 preview_html 在编辑器引擎中验收，不能凭本工具预览交付。"
         )
         payload = {
             "jobId": result["jobId"],
@@ -954,7 +927,7 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
         "返回 pass/fail 与逐条理由。用作自定义视觉（HTML 特效、复刻样式）向用户汇报完成前的"
         "验收门禁——你自己的截图检查是初审，它是终审。"
         "图片来源：实时 code_render/活特效用 get_preview_frame/get_preview_sequence 获取"
-        "画布合成图；固定素材或 HTML 离线预览可用 add_media 的 frames/image。参考图先用 "
+        "画布合成图；活 HTML 离屏预览用 preview_html；固定素材用 add_media 的 frames/image。参考图先用 "
         "read_media/get_preview_frame 读取——它们的 JSON 结果里有 imageHandle 字段；效果图"
         "句柄传 imageHandles（1~4 个），任务涉及源图时其句柄传 referenceHandles（0~4 个）。"
         "参考图句柄一经在此使用即固定、永不淘汰，同一张参考图可锚定多轮迭代。"
@@ -1056,6 +1029,7 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
             judge_route_tool,
             judge_visual_tool,
             add_media_tool,
+            preview_html_tool,
             fx_components_tool,
         ],
     )
@@ -1089,7 +1063,6 @@ async def editor_websocket_endpoint(websocket: WebSocket) -> None:
 
     await websocket.accept()
     _editor_sockets[session_id] = websocket
-    _editor_base_urls[session_id] = _derive_base_url(websocket)
     logger.info(f"[bridge] 编辑器已连接: session={session_id[:8]}")
 
     try:
@@ -1129,7 +1102,6 @@ async def editor_websocket_endpoint(websocket: WebSocket) -> None:
         if _editor_sockets.get(session_id) is websocket:
             _editor_sockets.pop(session_id, None)
             _editor_info.pop(session_id, None)
-            _editor_base_urls.pop(session_id, None)
             logger.info(f"[bridge] 编辑器已断开: session={session_id[:8]}")
         # 只失败本连接上下发的请求：连接被新标签页顶替时，已发往新连接的请求不受影响
         for req_id, (fut, timer, req_ws) in list(_pending.items()):

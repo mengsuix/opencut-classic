@@ -10,4 +10,7 @@ if [ ! -d .venv ]; then
   python3 -m venv .venv
   .venv/bin/pip install -r requirements.txt
 fi
+if [ ! -f node_modules/hyperframes/bin/hyperframes.mjs ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+  npm ci --no-audit --no-fund
+fi
 exec .venv/bin/uvicorn app.main:app --host "${GATEWAY_HOST:-127.0.0.1}" --port "${GATEWAY_PORT:-8787}" --reload

@@ -1,0 +1,6 @@
+{
+  "name": "opencut-agent-renderer",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "dependencies": { "hyperframes": "0.8.46" }
+}

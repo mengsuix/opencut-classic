@@ -50,6 +50,7 @@ OPENCUT_MCP_TOOLS = [
     "mcp__opencut__judge_visual",
     "mcp__opencut__judge_route",
     "mcp__opencut__add_media",
+    "mcp__opencut__preview_html",
     "mcp__opencut__fx_components",
 ]
 

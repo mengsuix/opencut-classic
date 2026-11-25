@@ -20,6 +20,11 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
             {f"mcp__opencut__{name}" for name in self.tools},
         )
 
+    def test_preview_and_fx_placement_change_categories(self):
+        self.assertEqual(editor_bridge._classify_command("html.preview", {}), "read")
+        self.assertEqual(editor_bridge._classify_command("fx.place", {"mode": "overlay"}), "added")
+        self.assertEqual(editor_bridge._classify_command("fx.place", {"mode": "replace"}), "modified")
+
     async def test_route_tool_passes_only_user_requirement(self):
         with mock.patch.object(
             editor_bridge.route_judge,
@@ -36,7 +41,7 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
         result = await self.tools["judge_route"].handler({"requirement": " "})
         self.assertTrue(result["is_error"])
 
-    async def test_frame_preview_does_not_force_video_delivery(self):
+    async def test_frame_preview_is_only_for_baked_media(self):
         rendered = {
             "jobId": "test-preview", "kind": "frames", "width": 1280,
             "height": 720, "durationSeconds": 1, "previewPaths": ["preview.png"],
@@ -49,9 +54,11 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(render.await_args.kwargs["format"], "frames")
         next_step = json.loads(result["content"][0]["text"])["next"]
-        self.assertIn("timeline.add_html", next_step)
-        self.assertIn("只有已选定固定媒体素材", next_step)
+        self.assertNotIn("timeline.add_html", next_step)
+        self.assertIn("烘焙引擎预览", next_step)
+        self.assertIn("preview_html", next_step)
         self.assertIn("实时 code_render", next_step)
+        self.assertIn("fx.place", next_step)
 
     async def test_empty_or_unreadable_frame_preview_is_an_error(self):
         for paths in [[], ["missing-preview.png"]]:
@@ -63,17 +70,70 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
                 result = await self.tools["add_media"].handler({"html": "<html></html>", "format": "frames"})
             self.assertTrue(result["is_error"])
 
-    async def test_image_preview_can_deliver_live_html(self):
+    async def test_image_preview_delivers_fixed_media_via_relative_artifact_url(self):
         rendered = {"jobId": "test-image", "kind": "image", "width": 1280, "height": 720, "durationSeconds": 1, "fileName": "preview.png", "previewPath": "preview.png"}
-        with mock.patch.dict(editor_bridge._editor_base_urls, {"test-session": "http://localhost:8787"}), mock.patch.object(editor_bridge.Path, "read_bytes", return_value=b"png"), mock.patch.object(editor_bridge.fx_render, "render_fx", new=mock.AsyncMock(return_value=rendered)):
+        with mock.patch.object(editor_bridge.Path, "read_bytes", return_value=b"png"), mock.patch.object(editor_bridge.fx_render, "render_fx", new=mock.AsyncMock(return_value=rendered)):
             result = await self.tools["add_media"].handler({"html": "<html></html>", "format": "image"})
         payload = json.loads(result["content"][0]["text"])
-        self.assertIn("timeline.add_html", payload["next"])
+        self.assertEqual(payload["url"], "/api/agent/sessions/test-session/fx/test-image/preview.png")
+        self.assertIn("fx.place", payload["next"])
+        self.assertIn("preview_html", payload["next"])
+        self.assertNotIn("timeline.add_html", payload["next"])
         self.assertTrue(payload["imageHandles"])
+
+    async def test_video_delivery_requires_no_editor_public_base_url(self):
+        rendered = {"jobId": "test-video", "kind": "video", "width": 1280, "height": 720, "durationSeconds": 2, "fileName": "fx.webm"}
+        with mock.patch.object(editor_bridge.fx_render, "render_fx", new=mock.AsyncMock(return_value=rendered)):
+            result = await self.tools["add_media"].handler({"html": "<html></html>"})
+        payload = json.loads(result["content"][0]["text"])
+        self.assertEqual(payload["url"], "/api/agent/sessions/test-session/fx/test-video/fx.webm")
+        self.assertIn("fx.place", payload["next"])
+        self.assertIn("mode:'replace'", payload["next"])
+        self.assertFalse(hasattr(editor_bridge, "_editor_base_urls"))
+
+    async def test_live_html_preview_uses_editor_and_registers_judge_images(self):
+        args = {"html": "<div>标题</div>", "params": {"title": "标题"}, "timestamps": [0, 1]}
+        frames = [{"time": 0, "dataUrl": "data:image/png;base64,cG5n"}, {"time": 1, "dataUrl": "data:image/png;base64,cG5nMg=="}]
+        with mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(return_value={"width": 640, "height": 360, "frames": frames})) as call, mock.patch.object(editor_bridge.fx_render, "render_fx", new=mock.AsyncMock()) as render:
+            result = await self.tools["preview_html"].handler(args)
+        call.assert_awaited_once_with("test-session", "html.preview", args)
+        render.assert_not_awaited()
+        payload = json.loads(result["content"][0]["text"])
+        self.assertEqual(payload["width"], 640)
+        self.assertEqual(payload["imageHandles"], ["img-1", "img-2"])
+        self.assertEqual([frame["imageHandle"] for frame in payload["frames"]], payload["imageHandles"])
+        self.assertTrue(all("dataUrl" not in frame for frame in payload["frames"]))
+        self.assertEqual([image["data"] for image in result["content"][1:]], ["cG5n", "cG5nMg=="])
+        with mock.patch.object(editor_bridge.visual_judge, "judge", new=mock.AsyncMock(return_value=(True, "PASS: true"))) as judge:
+            judged = await self.tools["judge_visual"].handler({"requirement": "标题清楚", "imageHandles": payload["imageHandles"]})
+        self.assertFalse(judged.get("is_error", False))
+        self.assertEqual(judge.await_args.args[1], [(b"png", "image/png"), (b"png2", "image/png")])
+
+    async def test_live_html_preview_rejects_empty_or_invalid_images(self):
+        for response in [{"frames": []}, {"frames": [{"dataUrl": "https://example.com/image.png"}]}]:
+            with mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(return_value=response)):
+                result = await self.tools["preview_html"].handler({"html": "<div>标题</div>"})
+            self.assertTrue(result["is_error"])
+        with mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock()) as call:
+            result = await self.tools["preview_html"].handler({"html": " "})
+        self.assertTrue(result["is_error"])
+        call.assert_not_awaited()
+
+    async def test_supply_window_passes_session_id_and_returns_only_media_handle(self):
+        response = {"id": "asset", "mediaHandle": "media/m-123-" + "a" * 32 + ".webm", "url": "must-not-be-exposed", "duration": 1, "width": 640, "uploadedBytes": 5, "hasAudio": True}
+        with mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(return_value=response)) as call:
+            result = await self.tools["supply_media_window"].handler({"id": "asset", "start": 2, "end": 3})
+        call.assert_awaited_once_with("test-session", "media.supply_window", {"id": "asset", "sessionId": "test-session", "start": 2, "end": 3})
+        payload = json.loads(result["content"][0]["text"])
+        self.assertEqual(payload["mediaHandle"], response["mediaHandle"])
+        self.assertNotIn("url", payload)
 
     def test_pixel_tools_describe_the_live_render_path(self):
         self.assertIn("Canvas2D", self.tools["add_media"].description)
         self.assertIn("优先 code_render", self.tools["add_media"].description)
+        self.assertIn("preview_html", self.tools["add_media"].description)
+        self.assertIn("fx.place", self.tools["add_media"].description)
+        self.assertIn("HTML 引擎", self.tools["preview_html"].description)
         self.assertIn("实时 code_render", self.tools["judge_visual"].description)
 
 

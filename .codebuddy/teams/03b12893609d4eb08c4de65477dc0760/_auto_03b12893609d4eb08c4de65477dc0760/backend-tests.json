@@ -1,0 +1,56 @@
+[
+  {
+    "id": "msg-1795593114459-hbb92p",
+    "from": "team-lead",
+    "to": "backend-tests",
+    "type": "message",
+    "content": "preview_html 已加入工具注册中。html.preview args原样转发，返回 frames[].dataUrl→meta.frames[].imageHandle +meta.imageHandles。旧 _editor_base_urls 引用正删，测试不要再依赖。API上传 buffer4并发 max120s, save quota锁+thread。_run_hyperframes现在本地node_modules CLI required，terminate_process ps -axo遍历子进程组（Chrome detached）SIGTERM再SIGKILL。你可现在运行单测发现缺口。",
+    "timestamp": "2026-11-25T07:51:54.459Z",
+    "read": true
+  },
+  {
+    "id": "msg-1795593248117-9rf112",
+    "from": "team-lead",
+    "to": "backend-tests",
+    "type": "message",
+    "content": "_validate_timestamps 已改 t < duration 且round(t,2)也须<duration，reject end frame。真实CSS动画 smoke通过 frames6.62s video3.18s ffprobe1s vp9 alpha_mode1. 所有app接口已基本完成，测试可按当前最终跑。",
+    "timestamp": "2026-11-25T07:54:08.117Z",
+    "read": true
+  },
+  {
+    "id": "msg-1795593409853-ec4k2b",
+    "from": "team-lead",
+    "to": "backend-tests",
+    "type": "message",
+    "content": "API存储和素材localize线程已shield：取消时等写盘后删除文件，保持quota锁不提前释放。新增MAX_TOTAL quota与ownercallback即可mock；上传media_dir只返路径现在不mkdir。需要你验证。",
+    "timestamp": "2026-11-25T07:56:49.853Z",
+    "read": true
+  },
+  {
+    "id": "msg-1795593540917-akfes3",
+    "from": "team-lead",
+    "to": "backend-tests",
+    "type": "message",
+    "content": "我已独立跑55tests全绿。请最终结果指出真实子进程树/cancel test覆盖情况与是否发现问题，完成后停止修改测试避免冲突。",
+    "timestamp": "2026-11-25T07:59:00.917Z",
+    "read": true
+  },
+  {
+    "id": "msg-1795593721270-c3fhu0",
+    "from": "team-lead",
+    "to": "backend-tests",
+    "type": "message",
+    "content": "最后微改_classify_command html.preview read，fx.place overlay added/replace modified；cleanup_fx_artifacts跳过_ACTIVE_JOBS。请加两个简短断言，其他app稳定。需要你最终报告在何测试真实验证子树回收。",
+    "timestamp": "2026-11-25T08:02:01.270Z",
+    "read": true
+  },
+  {
+    "id": "msg-1795593849833-gpihfi",
+    "from": "team-lead",
+    "to": "backend-tests",
+    "type": "message",
+    "content": "当前60tests主线程全绿。全量前端tsc工具附用户取消hint，我已询问后续。请停止新操作，只回报已完成测试及确认你不再改文件。",
+    "timestamp": "2026-11-25T08:04:09.833Z",
+    "read": true
+  }
+]

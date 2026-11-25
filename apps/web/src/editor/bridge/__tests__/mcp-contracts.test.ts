@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-type-assertion, opencut/prefer-object-params -- Isolated MCP fixtures supply only the editor surface used by each handler. */
-import { describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import type { MediaAsset } from "@/media/types";
 import type { EditorCore } from "@/core";
 import type { SceneTracks, VideoElement } from "@/timeline/types";
 import type { MediaTime } from "@/wasm";
@@ -11,6 +12,26 @@ mock.module("opencut-wasm", () => ({ formatTimecode: () => "" }));
 mock.module("@/editor/ai/reference-snapshot", () => ({
 	describeSelectedElements: () => [],
 }));
+const loadHtml = mock(async (_args: { html: string; params: unknown; width: number; height: number; seconds?: number }) => ({ source: {} as OffscreenCanvas, width: 128, height: 72 }));
+mock.module("@/services/renderer/nodes/html-node", () => ({
+	HtmlNode: class {},
+	extractHtmlParams: () => [],
+	onHtmlContentSizeResolved: () => () => {},
+	loadHtmlSource: loadHtml,
+	isAnimatedHtml: ({ html }: { html: string }) => /@keyframes/.test(html),
+	isScriptedHtml: ({ html }: { html: string }) => /<script/.test(html),
+	resolveHtmlSize: ({ html }: { html: string }) => ({ width: Number(/data-width="(\d+)"/.exec(html)?.[1]), height: Number(/data-height="(\d+)"/.exec(html)?.[1]) }),
+	getCachedHtmlContentSize: () => null,
+}));
+const agentClient = await import("@/editor/ai/agent-client");
+mock.module("@/editor/ai/agent-client", () => ({ ...agentClient, GATEWAY_URL: "https://gateway.example", getGatewayToken: async () => "token" }));
+const generatedAsset = (): Omit<MediaAsset, "id"> => ({ name: "fx.webm", type: "video", duration: 4, file: new File(["video"], "fx.webm", { type: "video/webm" }), url: "blob:fx", width: 1280, height: 720 });
+const processAssets = mock(async () => [generatedAsset()]);
+const saveAsset = mock(async (_args: { projectId: string; mediaAsset: MediaAsset }) => {});
+const deleteAsset = mock(async (_args: { projectId: string; id: string }) => {});
+const indexAsset = mock(async (_args: { projectId: string; mediaAsset: MediaAsset; indexed: boolean }) => {});
+mock.module("@/media/processing", () => ({ processMediaAssets: processAssets }));
+mock.module("@/services/storage/service", () => ({ storageService: { saveMediaAsset: saveAsset, deleteMediaAsset: deleteAsset, setMediaAssetIndexed: indexAsset } }));
 let currentEditor: EditorCore;
 mock.module("@/core", () => ({
 	EditorCore: { getInstance: () => currentEditor },
@@ -123,7 +144,7 @@ function fixture(elements: VideoElement[]) {
 			getActiveScene: () => scene,
 			getScenes: () => [scene],
 		},
-		project: { getActiveOrNull: () => project },
+		project: { getActiveOrNull: () => project, getActive: () => project },
 		timeline: {
 			updateElements: writes,
 			getTotalDuration: () => 9000,
@@ -491,5 +512,267 @@ describe("MCP method contracts", () => {
 		expect(BRIDGE_COMMANDS["timeline.add_html"].description).toContain(
 			"use code_render for live Canvas2D",
 		);
+	});
+});
+
+function fxFixture(elements = [video("a"), video("b", 7000)]) {
+	const f = fixture(elements);
+	let assets = f.editor.media.getAssets();
+	f.editor.media.getAssets = () => assets;
+	f.editor.media.setAssets = ({ assets: next }) => { assets = next; };
+	const args = { url: "/api/agent/sessions/session/fx/f.webm", name: "fx.webm", startTime: 6, duration: 2, mode: "replace", elements: elements.map((element) => ({ trackId: "main", elementId: element.id })) };
+	return { ...f, args };
+}
+
+describe("off-timeline HTML and atomic fx", () => {
+	let fetchMock: ReturnType<typeof spyOn>;
+	beforeEach(() => {
+		loadHtml.mockClear();
+		processAssets.mockReset();
+		processAssets.mockImplementation(async () => [generatedAsset()]);
+		saveAsset.mockReset();
+		saveAsset.mockImplementation(async () => {});
+		deleteAsset.mockReset();
+		deleteAsset.mockImplementation(async () => {});
+		indexAsset.mockReset();
+		indexAsset.mockImplementation(async () => {});
+		fetchMock = spyOn(globalThis, "fetch").mockResolvedValue(new Response("video", { headers: { "Content-Type": "video/webm" } }));
+	});
+	afterEach(() => fetchMock.mockRestore());
+
+	test("previews local timestamps as checkerboard JPEG without timeline writes", async () => {
+		const { run, editor, execute } = fixture([]);
+		const before = editor.scenes.getActiveScene().tracks;
+		const fillRect = mock(() => {});
+		const drawImage = mock(() => {});
+		const oldDocument = globalThis.document;
+		globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillRect, drawImage }), toDataURL: (mime: string) => `data:${mime};base64,frame` }) } as unknown as Document;
+		try {
+			const result = await run("html.preview", { html: '<div data-width="128" data-height="72">Hi</div>', params: { title: "Hello" }, timestamps: [0, 1, 2, 3] }) as { frames: Array<{ time: number; dataUrl: string }>; meta: { background: string } };
+			expect(result.frames.map((frame) => frame.time)).toEqual([0, 1, 2, 3]);
+			expect(result.frames.every((frame) => frame.dataUrl.startsWith("data:image/jpeg"))).toBe(true);
+			expect(result.meta.background).toBe("checkerboard");
+			expect(loadHtml).toHaveBeenCalledTimes(4);
+			expect(loadHtml.mock.calls[1]).toEqual([{ html: '<div data-width="128" data-height="72">Hi</div>', params: { title: "Hello" }, width: 128, height: 72, seconds: 1 }]);
+			expect(fillRect).toHaveBeenCalled();
+			expect(drawImage).toHaveBeenCalledTimes(4);
+			expect(execute).not.toHaveBeenCalled();
+			expect(editor.scenes.getActiveScene().tracks).toBe(before);
+		} finally { globalThis.document = oldDocument; }
+	});
+
+	test("rejects invalid preview samples before loading HTML", async () => {
+		const { run } = fixture([]);
+		for (const timestamps of [[], [0, 1, 2, 3, 4], [-1], [NaN]]) {
+			await expect(run("html.preview", { html: '<div data-width="128" data-height="72">Hi</div>', timestamps })).rejects.toThrow();
+		}
+		expect(loadHtml).not.toHaveBeenCalled();
+	});
+
+	test("replaces adjacent A/B footage on the same track; undo/redo preserve ids and bytes", async () => {
+		const a = { ...video("a"), retime: { rate: 2 }, trimStart: 3000 as MediaTime };
+		const b = video("b", 7000);
+		b.animations = { opacity: { keys: [{ id: "k0", time: 0 as MediaTime, value: 0 }, { id: "k1", time: 2000 as MediaTime, value: 1 }] } };
+		const { run, editor, args, execute } = fxFixture([a, b]);
+		const before = editor.scenes.getActiveScene().tracks;
+		const result = await run("fx.place", args) as { mediaId: string; elementId: string; trackId: string };
+		const after = editor.scenes.getActiveScene().tracks;
+		expect(after.overlay).toHaveLength(0);
+		expect(after.main.id).toBe("main");
+		expect(after.main.elements).toHaveLength(3);
+		expect(after.main.elements[0]).toMatchObject({ id: "a", startTime: 5000, duration: 1000, trimStart: 3000, trimEnd: 2000, retime: { rate: 2 } });
+		expect(after.main.elements[1]).toMatchObject({ id: result.elementId, mediaId: result.mediaId, startTime: 6000, duration: 2000, trimStart: 0, sourceDuration: 4000 });
+		expect(after.main.elements[2]).toMatchObject({ startTime: 8000, duration: 1000, trimStart: 3000 });
+		expect(after.main.elements[2].animations?.opacity).toBeDefined();
+		expect(execute).toHaveBeenCalledTimes(1);
+		const command = execute.mock.calls[0][0].command;
+		expect(command.skipRipple).toBe(true);
+		const file = editor.media.getAssets().find((asset) => asset.id === result.mediaId)!.file;
+		command.undo();
+		expect(editor.scenes.getActiveScene().tracks).toBe(before);
+		expect(editor.media.getAssets().some((asset) => asset.id === result.mediaId)).toBe(false);
+		command.redo();
+		expect(editor.scenes.getActiveScene().tracks).toBe(after);
+		expect(editor.media.getAssets().find((asset) => asset.id === result.mediaId)!.file).toBe(file);
+		expect(saveAsset).toHaveBeenCalledTimes(1);
+		expect(deleteAsset).not.toHaveBeenCalled();
+		expect(fetchMock.mock.calls[0][0]).toBe("https://gateway.example/api/agent/sessions/session/fx/f.webm");
+	});
+
+	test("replace accepts exact clip edges and a complete contiguous A/B interval", async () => {
+		for (const [startTime, duration] of [[5, 4], [5, 1], [8, 1]]) {
+			const f = fxFixture();
+			const elements = startTime === 5 && duration === 4 ? f.args.elements : [f.args.elements[startTime === 8 ? 1 : 0]];
+			await f.run("fx.place", { ...f.args, startTime, duration, elements });
+			const next = f.editor.scenes.getActiveScene().tracks;
+			expect(next.overlay).toHaveLength(0);
+			expect(next.main.elements.find((element) => element.name === "fx.webm")).toMatchObject({ startTime: startTime * 1000, duration: duration * 1000 });
+		}
+	});
+
+	test("overlay creates one top video track and undoes with its asset", async () => {
+		const f = fxFixture();
+		const before = f.editor.scenes.getActiveScene().tracks;
+		await f.run("fx.place", { ...f.args, mode: "overlay" });
+		const next = f.editor.scenes.getActiveScene().tracks;
+		expect(next.main).toBe(before.main);
+		expect(next.overlay[0]).toMatchObject({ type: "video", elements: [{ startTime: 6000, duration: 2000 }] });
+		f.execute.mock.calls[0][0].command.undo();
+		expect(f.editor.scenes.getActiveScene().tracks).toBe(before);
+		expect(f.editor.media.getAssets()).toHaveLength(1);
+	});
+
+	test("static PNG overlay uses requested duration without video source fields; undo/redo preserve bytes", async () => {
+		const f = fxFixture();
+		processAssets.mockImplementation(async () => [{ ...generatedAsset(), type: "image", duration: undefined, file: new File(["png"], "fx.png", { type: "image/png" }) }]);
+		const before = f.editor.scenes.getActiveScene().tracks;
+		const result = await f.run("fx.place", { ...f.args, name: "fx.png", mode: "overlay", duration: 10 }) as { mediaId: string; elementId: string };
+		const after = f.editor.scenes.getActiveScene().tracks;
+		const element = after.overlay[0].elements[0];
+		expect(after.main).toBe(before.main);
+		expect(element).toMatchObject({ type: "image", id: result.elementId, startTime: 6000, duration: 10000, trimStart: 0, trimEnd: 0 });
+		expect("sourceDuration" in element).toBe(false);
+		const asset = f.editor.media.getAssets().find((item) => item.id === result.mediaId)!;
+		expect(asset.type).toBe("image");
+		expect(f.execute).toHaveBeenCalledTimes(1);
+		const command = f.execute.mock.calls[0][0].command;
+		command.undo();
+		expect(f.editor.scenes.getActiveScene().tracks).toBe(before);
+		command.redo();
+		expect(f.editor.scenes.getActiveScene().tracks).toBe(after);
+		expect(f.editor.media.getAssets().find((item) => item.id === result.mediaId)!.file).toBe(asset.file);
+	});
+
+	test("image replace rejects before persistence and timeline mutation", async () => {
+		const f = fxFixture();
+		const before = f.editor.scenes.getActiveScene().tracks;
+		processAssets.mockImplementation(async () => [{ ...generatedAsset(), type: "image", duration: undefined }]);
+		await expect(f.run("fx.place", f.args)).rejects.toThrow(/overlay only/);
+		expect(saveAsset).not.toHaveBeenCalled();
+		expect(f.execute).not.toHaveBeenCalled();
+		expect(f.editor.scenes.getActiveScene().tracks).toBe(before);
+	});
+
+	test("invalid media dimensions reject before persistence", async () => {
+		const f = fxFixture();
+		for (const dimensions of [{ width: 0 }, { height: -1 }, { width: NaN }, { height: Infinity }, { width: undefined }]) {
+			processAssets.mockImplementation(async () => [{ ...generatedAsset(), ...dimensions }]);
+			await expect(f.run("fx.place", { ...f.args, mode: "overlay" })).rejects.toThrow();
+		}
+		expect(saveAsset).not.toHaveBeenCalled();
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+
+	test("undo excludes fx from reload and fast undo/redo index writes stay ordered without rewriting bytes", async () => {
+		const f = fxFixture();
+		const metadata = new Map<string, MediaAsset>();
+		const files = new Map<string, File>();
+		saveAsset.mockImplementation(async ({ mediaAsset }) => { metadata.set(mediaAsset.id, mediaAsset); files.set(mediaAsset.id, mediaAsset.file); });
+		const operations: boolean[] = [];
+		indexAsset.mockImplementation(async ({ mediaAsset, indexed }) => {
+			await new Promise((resolve) => setTimeout(resolve, indexed ? 0 : 5));
+			operations.push(indexed);
+			if (indexed) metadata.set(mediaAsset.id, mediaAsset); else metadata.delete(mediaAsset.id);
+		});
+		const result = await f.run("fx.place", f.args) as { mediaId: string };
+		const command = f.execute.mock.calls[0][0].command;
+		await command.undo();
+		expect([...metadata.keys()]).not.toContain(result.mediaId);
+		expect(files.has(result.mediaId)).toBe(true);
+		command.redo();
+		const undoPending = command.undo();
+		command.redo();
+		await undoPending;
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(operations).toEqual([false, true, false, true]);
+		expect(metadata.has(result.mediaId)).toBe(true);
+		expect(files.get(result.mediaId)).toBe(f.editor.media.getAssets().find((asset) => asset.id === result.mediaId)!.file);
+		expect(saveAsset).toHaveBeenCalledTimes(1);
+		expect(deleteAsset).not.toHaveBeenCalled();
+	});
+
+	test("partially saved media failure defensively removes bytes and metadata", async () => {
+		const f = fxFixture();
+		const metadata = new Map<string, MediaAsset>();
+		const files = new Map<string, File>();
+		saveAsset.mockImplementation(async ({ mediaAsset }) => {
+			metadata.set(mediaAsset.id, mediaAsset);
+			files.set(mediaAsset.id, mediaAsset.file);
+			throw new Error("partial save");
+		});
+		deleteAsset.mockImplementation(async ({ id }) => { metadata.delete(id); files.delete(id); });
+		await expect(f.run("fx.place", f.args)).rejects.toThrow(/partial save/);
+		expect(metadata.size).toBe(0);
+		expect(files.size).toBe(0);
+		expect(deleteAsset).toHaveBeenCalledTimes(1);
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+
+	test("invalid replacements reject before download", async () => {
+		const f = fxFixture();
+		for (const elements of [[], [f.args.elements[0]], [{ ...f.args.elements[0], trackId: "unknown" }, f.args.elements[1]], [f.args.elements[0], f.args.elements[0]]]) {
+			await expect(f.run("fx.place", { ...f.args, elements })).rejects.toThrow();
+		}
+		f.tracks.main.locked = true;
+		await expect(f.run("fx.place", f.args)).rejects.toThrow(/unlocked/);
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+
+	test("rejects gateway credentials, redirects, off-origin and excessive media", async () => {
+		const f = fxFixture();
+		for (const url of ["https://other.example/f.webm", "https://user:pass@gateway.example/f.webm", "file:///tmp/f.webm"]) {
+			await expect(f.run("fx.place", { ...f.args, url })).rejects.toThrow();
+		}
+		expect(fetchMock).not.toHaveBeenCalled();
+		fetchMock.mockResolvedValue(new Response("video", { headers: { "Content-Length": String(257 * 1024 * 1024) } }));
+		await expect(f.run("fx.place", f.args)).rejects.toThrow(/limit/);
+		fetchMock.mockResolvedValue({ ok: true, redirected: true, url: "https://gateway.example/f.webm" } as Response);
+		await expect(f.run("fx.place", f.args)).rejects.toThrow(/gateway/);
+		expect(processAssets).not.toHaveBeenCalled();
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+
+	test("storage failure leaves tracks, assets and undo history unchanged", async () => {
+		const f = fxFixture();
+		const before = f.editor.scenes.getActiveScene().tracks;
+		saveAsset.mockRejectedValue(new Error("storage failed"));
+		await expect(f.run("fx.place", f.args)).rejects.toThrow(/storage failed/);
+		expect(f.editor.scenes.getActiveScene().tracks).toBe(before);
+		expect(f.editor.media.getAssets()).toHaveLength(1);
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+
+	test("track edits during decode are rejected before saving", async () => {
+		const f = fxFixture();
+		processAssets.mockImplementation(async () => {
+			f.tracks.main.locked = true;
+			return [generatedAsset()];
+		});
+		await expect(f.run("fx.place", f.args)).rejects.toThrow(/changed/);
+		expect(saveAsset).not.toHaveBeenCalled();
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+
+	test("scene switch during persistence rolls back the saved asset, not the new scene", async () => {
+		const f = fxFixture();
+		const other = { ...f.editor.scenes.getActiveScene(), id: "other" };
+		saveAsset.mockImplementation(async () => { f.editor.scenes.getActiveSceneOrNull = () => other; });
+		await expect(f.run("fx.place", f.args)).rejects.toThrow(/changed/);
+		expect(deleteAsset).toHaveBeenCalledTimes(1);
+		expect(f.execute).not.toHaveBeenCalled();
+		expect(f.editor.scenes.getActiveSceneOrNull()).toBe(other);
+	});
+
+	test("synchronous placement failure rolls back assets/tracks and saved bytes", async () => {
+		const f = fxFixture();
+		const before = f.editor.scenes.getActiveScene().tracks;
+		const update = f.editor.timeline.updateTracks.bind(f.editor.timeline);
+		let writes = 0;
+		f.editor.timeline.updateTracks = (tracks) => { if (writes++ === 0) throw new Error("placement failed"); update(tracks); };
+		await expect(f.run("fx.place", f.args)).rejects.toThrow(/placement failed/);
+		expect(f.editor.media.getAssets()).toHaveLength(1);
+		expect(f.editor.scenes.getActiveScene().tracks).toBe(before);
+		expect(deleteAsset).toHaveBeenCalledTimes(1);
 	});
 });

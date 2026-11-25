@@ -77,13 +77,11 @@ AGENT_ENV = {
 # ---------------------------------------------------------------------------
 # HyperFrames 特效渲染（fx.render 工具）：HTML → 透明 WebM/PNG，产物经静态路由回传浏览器
 # ---------------------------------------------------------------------------
-FX_HYPERFRAMES_VERSION = os.environ.get("FX_HYPERFRAMES_VERSION", "0.8.46")
 FX_RENDER_TIMEOUT_SECONDS = float(os.environ.get("FX_RENDER_TIMEOUT_SECONDS", "900"))
+FX_QUEUE_TIMEOUT_SECONDS = 30
 # 视频帧覆盖度门槛：窗口段首尾边界帧提取会有少量损失（实测 1s@30fps 提取 28 帧
 # = 93.3%），渲染器默认 95% 会中止出片；放宽到 80%——真正提取失败（近 0%）仍会被拦
 FX_VIDEO_COVERAGE_THRESHOLD = os.environ.get("FX_VIDEO_COVERAGE_THRESHOLD", "0.8")
-# 产物下载用的对外地址；留空则从编辑器 WebSocket 连接的 Host 头推导（反代需透传 Host）
-FX_PUBLIC_BASE_URL = os.environ.get("FX_PUBLIC_BASE_URL", "").rstrip("/")
 # 特效产物（data/fx/<session>/<job>）保留时长，超期由空闲清理循环删除，默认 7 天
 FX_ARTIFACT_TTL_SECONDS = float(os.environ.get("FX_ARTIFACT_TTL_SECONDS", str(7 * 24 * 3600)))
 
@@ -93,10 +91,6 @@ FX_ARTIFACT_TTL_SECONDS = float(os.environ.get("FX_ARTIFACT_TTL_SECONDS", str(7 
 MEDIA_ARTIFACT_TTL_SECONDS = float(
     os.environ.get("MEDIA_ARTIFACT_TTL_SECONDS", str(24 * 3600))
 )
-# 上传响应里给渲染机 <video src> 用的内部 base URL。渲染机（npx hyperframes 的
-# headless Chrome）与 gateway 同机时用默认 loopback；若生产把渲染拆到独立
-# 容器/机器，设置为 gateway 在该网络内可达的地址（如 http://gateway:8787）。
-MEDIA_INTERNAL_BASE_URL = os.environ.get("MEDIA_INTERNAL_BASE_URL", "").rstrip("/")
 
 # ---------------------------------------------------------------------------
 # 独立视觉评委（judge_visual 工具，visual_judge.py）

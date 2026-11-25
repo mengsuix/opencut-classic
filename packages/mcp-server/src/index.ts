@@ -14,6 +14,7 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 const COMMAND_TIMEOUTS: Record<string, number> = {
 	"subtitles.transcribe": 900_000,
 	"media.import": 600_000,
+	"fx.place": 600_000,
 	"export.start": 1_800_000,
 };
 

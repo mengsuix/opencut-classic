@@ -45,6 +45,7 @@ export function describeElementTarget(element: {
 }
 
 export abstract class Command {
+	public skipRipple?: boolean;
 	/** Track ids this command may leave empty (e.g. the tracks its deletions
 	 *  targeted). The post-command reactor prunes exactly these tracks when
 	 *  empty — everything else must leave this unset, so a manually added

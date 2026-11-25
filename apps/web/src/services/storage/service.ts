@@ -286,17 +286,8 @@ class StorageService {
 		await this.projectsAdapter.remove(id);
 	}
 
-	async saveMediaAsset({
-		projectId,
-		mediaAsset,
-	}: {
-		projectId: string;
-		mediaAsset: MediaAsset;
-	}): Promise<void> {
-		const { mediaMetadataAdapter, mediaAssetsAdapter } =
-			this.getProjectMediaAdapters({ projectId });
-
-		const metadata: MediaAssetData = {
+	private buildMediaAssetMetadata({ mediaAsset }: { mediaAsset: MediaAsset }): MediaAssetData {
+		return {
 			id: mediaAsset.id,
 			name: mediaAsset.name,
 			type: mediaAsset.type,
@@ -309,6 +300,32 @@ class StorageService {
 			thumbnailUrl: mediaAsset.thumbnailUrl,
 			ephemeral: mediaAsset.ephemeral,
 		};
+	}
+
+	async setMediaAssetIndexed({ projectId, mediaAsset, indexed }: {
+		projectId: string;
+		mediaAsset: MediaAsset;
+		indexed: boolean;
+	}): Promise<void> {
+		const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
+		if (indexed) {
+			await mediaMetadataAdapter.set({ key: mediaAsset.id, value: this.buildMediaAssetMetadata({ mediaAsset }) });
+		} else {
+			await mediaMetadataAdapter.remove(mediaAsset.id);
+		}
+	}
+
+	async saveMediaAsset({
+		projectId,
+		mediaAsset,
+	}: {
+		projectId: string;
+		mediaAsset: MediaAsset;
+	}): Promise<void> {
+		const { mediaMetadataAdapter, mediaAssetsAdapter } =
+			this.getProjectMediaAdapters({ projectId });
+
+		const metadata = this.buildMediaAssetMetadata({ mediaAsset });
 
 		try {
 			await mediaAssetsAdapter.set({
@@ -321,7 +338,10 @@ class StorageService {
 			});
 		} catch (error) {
 			try {
-				await mediaAssetsAdapter.remove(mediaAsset.id);
+				await Promise.all([
+					mediaAssetsAdapter.remove(mediaAsset.id),
+					mediaMetadataAdapter.remove(mediaAsset.id),
+				]);
 			} catch {
 				// Ignore cleanup failures so the original storage error is preserved.
 			}
