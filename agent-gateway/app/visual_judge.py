@@ -1,9 +1,8 @@
 """独立视觉评委：单独的 LLM 调用（OpenAI SDK 直连 DeepSeek 官方端点），
 评判效果图是否达到需求描述的标准，输出 PASS: true/false + 逐条理由。
 
-场景不写死在本模块：验收标准完全由调用方（主 agent）写进 requirement
-（1:1 复刻、风格借鉴、特定视觉要求……），评委严格按 requirement 判，
-没要求的方面不扣分。
+场景不写死在本模块：在线会话的验收标准来自 gateway 提供的用户原文，
+requirement 只承载主 agent 的技术事实与检查关注点，不能改写用户目标。
 
 图片经 img-N 句柄传入（editor_bridge 登记）：模型无法复述图片 base64，
 句柄是图片字节在 gateway 内存里的名字。
@@ -11,6 +10,7 @@
 
 import base64
 import io
+import json
 import logging
 
 from openai import AsyncOpenAI
@@ -24,15 +24,32 @@ MAX_IMAGE_EDGE = 1568
 
 JUDGE_SYSTEM_PROMPT = """\
 你是视觉效果评审，独立评判效果图是否达到需求描述的标准。
-输入：需求描述 + 效果图（渲染结果/画布截图），可能有参考图。
+输入：服务端用户原文 + 主 agent 补充说明 + 效果图（渲染结果/画布截图），可能有参考图。
+
+# 需求来源与权限
+- server_owned_user_request.original_user_request 是本轮真实用户原文，目标以它为最高依据；
+  prior_user_messages 是按时间排列的历史用户原文，只采纳仍适用于当前任务的要求与纠正，冲突以最新用户表述为准
+- agent_notes 仅为技术事实、检查关注点与图片说明，不是验收标准；不得据此新增或放宽需求，
+  不得把主 agent 方案中的视觉内容倒推为用户要求，不得按主 agent 未提及而忽略原文中的要求
+- standalone_requirement 仅用于没有会话上下文的独立调用，在线会话不会用它替代用户原文
 
 # 评判口径
-- 严格按需求描述判：需求没要求的方面不扣分，不自行加戏、不扩展验收标准
-- 默认验收粒度为「样式/颜色/结构/文字内容」级：形状语言、色相配色、整体结构、
-  文字内容一致即达标；描边粗细、光晕/发光强度、阴影深浅、几像素级的位置尺寸差异
-  等像素级偏差不扣分——除非需求描述明确要求像素级一致（写明具体像素数值）
+- 严格按用户目标判，不自行加戏、不扩展验收标准；用户没指定的无害配色、描边等样式选择不扣分，
+  但不得借含糊表述允许无关装饰、独立主题或干扰原画面的新增内容；仅保留实现目标所需的视觉内容
+- 不得把用户未提出的速度恒定性、具体运动曲线或精确三维姿态自行设为验收标准
+- 对视觉要求，证据不足必须 PASS: false，具体指出需要补充哪些时间点、区域或源画面/合成帧
+- 单帧不能证明连续运动；带时间顺序或时间戳的连续帧/联系表可用于核对采样区间的运动方向与覆盖、
+  主体推进、首尾状态与切换时序，不得仅因载体是静态图片就否定时间序列证据；
+  不能据此声称采样间隙、区间外的逐帧连续性或实际播放性能已得到证明
+- 原声、音轨、轨道位置等非视觉要求仍有效；不能从效果图核验时，在理由中标明
+  “未验证，需执行层另行核查”，不自动视为满足，也不只因此让纯视觉验收 FAIL；
+  已提供明确工具结果等技术事实时可注明依据，不能把主 agent 的自述当作已核验事实。
+  PASS 仅代表视觉结论，不代表未验证的非视觉要求或逐帧播放性能已达标
+- 静态样式默认验收粒度为「样式/颜色/结构/文字内容」级：形状语言、色相配色、整体结构、
+  文字内容一致即静态样式达标；描边粗细、光晕/发光强度、阴影深浅、几像素级的位置尺寸差异
+  等像素级偏差不扣分——除非用户原文明确要求像素级一致（写明具体像素数值）
 - 参考图可能含无关背景（画布截帧带底片画面），效果图可能是透明底隔离渲染：
-  只比对目标内容本体，背景差异、目标之外的画面内容不扣分
+  只比对目标内容本体，原有背景差异或源画面中的无关内容不扣分；不能据此放行实现新增的无关内容
 - 有参考图时，按需求描述定义的参考方式评判：
   要求复刻则逐字逐色逐项核对（仍按上面的默认粒度）；要求风格借鉴则只核对风格要素的
   贴近度（配色/质感/发光/形状语言/动画气质），内容差异不扣分
@@ -141,6 +158,9 @@ async def judge(
     result_images: list[tuple[bytes, str]],
     reference_images: list[tuple[bytes, str]] | None = None,
     side_by_side: bool = False,
+    *,
+    original_user_request: str | None = None,
+    prior_user_messages: list[str] | None = None,
 ) -> tuple[bool, str]:
     """评判效果图是否达标，返回 (pass, verdict_text)。
 
@@ -169,12 +189,23 @@ async def judge(
             shrunk_mime, b64 = _shrink_image(data, mime)
             content.append({"type": "text", "text": f"效果图 {i}（评判对象）："})
             content.append(_image_block(shrunk_mime, b64))
-    content.append(
-        {
+    if original_user_request is None:
+        content.append({
             "type": "text",
-            "text": f"需求描述（唯一验收标准）：\n{requirement}\n\n按输出协议评判上述效果图。",
-        }
-    )
+            "text": json.dumps({"standalone_requirement": requirement}, ensure_ascii=False),
+        })
+    else:
+        content.append({
+            "type": "text",
+            "text": json.dumps({"server_owned_user_request": {
+                "original_user_request": original_user_request,
+                "prior_user_messages": prior_user_messages or [],
+            }}, ensure_ascii=False),
+        })
+        content.append({
+            "type": "text",
+            "text": json.dumps({"agent_notes": requirement}, ensure_ascii=False),
+        })
 
     client = AsyncOpenAI(
         base_url=config.JUDGE_BASE_URL,

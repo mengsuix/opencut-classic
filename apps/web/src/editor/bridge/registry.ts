@@ -26,7 +26,7 @@ import { InsertElementCommand, type InsertElementParams } from "@/commands/timel
 import { AddTrackCommand } from "@/commands/timeline/track/add-track";
 import { BatchCommand } from "@/commands/batch-command";
 import { cloneAnimations } from "@/animation";
-import { floatToFrameRate } from "@/fps/utils";
+import { floatToFrameRate, frameRateToFloat } from "@/fps/utils";
 import { buildRemoveHtmlPresetCommand } from "@/commands";
 import { collectHtmlPresetInstances, isMaskableElement } from "@/timeline/element-utils";
 import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
@@ -1885,13 +1885,23 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			startTime: "seconds? (generator only, default 0)",
 			duration: "seconds? (required for generator; 0.05~10 for transition and no longer than either element)",
 			layout:
-				"transition only: 'auto' (default; same-source continuous cuts use center, other cuts use cut) | 'center' (duration/2 on either side of the cut) | 'cut' (duration before the cut) | 'split-center' (alias of center). All layouts preserve clip times, trims, source audio and following-element positions. A holds its last frame after its end; B holds its first frame before its start. The result reports startTime/endTime in timeline seconds.",
+				"transition only: 'auto' (default; motion or same-source continuous cuts use center, other cuts use cut) | 'center' (duration/2 on either side of the cut) | 'cut' (duration before the cut; incompatible with motion) | 'split-center' (alias of center). All layouts preserve clip times, trims, source audio and following-element positions. The result reports startTime/endTime in timeline seconds.",
+			inputPlayback:
+				"transition only: 'timeline' (default; A holds its last frame after the cut, B holds its first before the cut) | 'motion' (choose when BOTH pictures must keep moving throughout the transition). motion remaps A's visible tail [windowStart,cut) and B's visible head [cut,windowEnd) over the whole window, approximately slow playback. Requires an exact cut, centered window, video inputs without freeze/keyframed sourceTime, sufficient footage within trims and >=1 project frame per side. No trim-external handles or cross-hardcut sampling. Static source content can still look static; original sound stays unretimed.",
 			name: "string? (generator element name)",
 			params:
 				"optional flat object of up to 64 non-empty string/finite number/boolean values",
 		},
 		run: ({ editor, args }) => {
 			const mode = requireString(args.mode, "mode");
+			if (mode !== "transition" && args.inputPlayback !== undefined) {
+				throw new Error("inputPlayback is only supported in transition mode");
+			}
+			const inputPlayback =
+				args.inputPlayback === undefined ? "timeline" : args.inputPlayback;
+			if (inputPlayback !== "timeline" && inputPlayback !== "motion") {
+				throw new Error("inputPlayback must be 'timeline' or 'motion'");
+			}
 			const code = requireString(args.code, "code");
 			if (!code.trim()) throw new Error("code must not be empty");
 			if (code.length > MAX_CODE_RENDER_CODE_LENGTH) {
@@ -1990,6 +2000,9 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				const effectParams: ParamValues = {
 					[CODE_EFFECT_CODE_KEY]: code,
 				};
+				if (element.params["transition.inputPlayback"] !== undefined) {
+					effectParams["transition.inputPlayback"] = "";
+				}
 				for (const key of Object.keys(element.params)) {
 					if (key.startsWith(CODE_EFFECT_PARAMS_PREFIX)) effectParams[key] = "";
 				}
@@ -2066,13 +2079,29 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				}
 			}
 
+			const fps = inputPlayback === "motion" ? editor.project.getActive().settings.fps : 30;
+			const frameDuration = TICKS_PER_SECOND /
+				(typeof fps === "number" ? fps : frameRateToFloat(fps));
+			const assets = inputPlayback === "motion" ? editor.media.getAssets() : [];
+			const inputs = [outgoing, incoming].map((element) => {
+				const assetDuration = assets.find((asset) => asset.id === element.mediaId)?.duration;
+				return {
+					...element,
+					sourceDuration: element.sourceDuration ?? (
+						assetDuration === undefined ? undefined : toTicks(assetDuration)
+					),
+				};
+			});
 			const { layout, startTime, endTime } = resolveCodeTransitionLayout({
-				outgoing,
-				incoming,
+				outgoing: inputs[0],
+				incoming: inputs[1],
 				duration,
 				layout: typeof args.layout === "string" ? args.layout : "auto",
+				inputPlayback,
+				frameDuration,
 			});
 			transitionParams["transition.layout"] = layout;
+			transitionParams["transition.inputPlayback"] = inputPlayback;
 			editor.timeline.updateElements({
 				updates: [{ trackId, elementId, patch: { params: transitionParams } }],
 			});
@@ -2084,8 +2113,20 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				type: "custom",
 				duration,
 				layout,
+				inputPlayback,
 				startTime: startTime / TICKS_PER_SECOND,
 				endTime: endTime / TICKS_PER_SECOND,
+				sampling: {
+					strategy: inputPlayback === "motion" ? "window-relative" : "timeline-clamped",
+					...(inputPlayback === "motion" ? {
+						outgoing: { startTime: startTime / TICKS_PER_SECOND, endTime: toSeconds(incoming.startTime), endExclusive: true },
+						incoming: { startTime: toSeconds(incoming.startTime), endTime: endTime / TICKS_PER_SECOND, endExclusive: true },
+					} : {}),
+					audioRetimed: false,
+					note: inputPlayback === "motion"
+						? "Both inputs advance via visible tail/head time remapping; static source content may still look static. Original sound is unretimed."
+						: "Original timeline playback; A holds after the cut and B holds before it. Original sound is unretimed.",
+				},
 				adjustment: { timelineShortenedBy: 0, shiftedFollowingElements: 0 },
 			};
 		},

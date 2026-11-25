@@ -1,0 +1,105 @@
+{
+  "project": {
+    "id": "3cd3f495-2f79-4335-be75-f88d8677346a",
+    "name": "双画面旋转验收-20261125",
+    "settings": {
+      "fps": {
+        "numerator": 30,
+        "denominator": 1
+      },
+      "canvasSize": {
+        "width": 640,
+        "height": 360
+      },
+      "canvasSizeMode": "preset",
+      "lastCustomCanvasSize": null,
+      "originalCanvasSize": {
+        "width": 640,
+        "height": 360
+      },
+      "background": {
+        "type": "color",
+        "color": "#000000"
+      }
+    }
+  },
+  "scenes": [
+    {
+      "id": "d5ca6c60-66db-4435-9e74-c54f75fcdf19",
+      "name": "场景一"
+    }
+  ],
+  "activeSceneId": "d5ca6c60-66db-4435-9e74-c54f75fcdf19",
+  "duration": 8,
+  "playback": {
+    "time": 0,
+    "isPlaying": false,
+    "volume": 1,
+    "muted": false
+  },
+  "selection": {
+    "kind": null,
+    "elements": [],
+    "keyframes": [],
+    "maskPoints": null
+  },
+  "history": {
+    "canUndo": false,
+    "canRedo": false
+  },
+  "tracks": {
+    "main": {
+      "id": "920a426a-093c-4f56-a2ef-af72b7deed43",
+      "name": "主轨道",
+      "type": "video",
+      "elements": [
+        {
+          "type": "video",
+          "mediaId": "344973fe-fe3b-4d19-bf9b-537682ecd377",
+          "startTime": 0,
+          "duration": 4,
+          "name": "Moving A then B",
+          "id": "5df0e82a-cf05-48e9-913d-a2b7d72f3571",
+          "trimStart": 0,
+          "trimEnd": 4,
+          "params": {}
+        },
+        {
+          "type": "video",
+          "mediaId": "344973fe-fe3b-4d19-bf9b-537682ecd377",
+          "startTime": 4,
+          "duration": 4,
+          "name": "Moving A then B",
+          "id": "c03082ab-8442-4d3b-a39a-a5315f2a1a34",
+          "trimStart": 4,
+          "trimEnd": 0,
+          "params": {}
+        }
+      ],
+      "muted": false,
+      "hidden": false
+    },
+    "overlay": [],
+    "audio": []
+  },
+  "trackOrder": [
+    {
+      "row": 0,
+      "id": "920a426a-093c-4f56-a2ef-af72b7deed43",
+      "type": "video",
+      "name": "主轨道"
+    }
+  ],
+  "mediaAssets": [
+    {
+      "id": "344973fe-fe3b-4d19-bf9b-537682ecd377",
+      "name": "moving-A-to-B.mp4",
+      "type": "video",
+      "duration": 8,
+      "width": 640,
+      "height": 360,
+      "hasAudio": true
+    }
+  ],
+  "missingMedia": []
+}

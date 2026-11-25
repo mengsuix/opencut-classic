@@ -130,6 +130,7 @@ function wrapCustomTransitions({
 			mode: "transition",
 			code: config.code,
 			codeParams: config.codeParams ?? {},
+			inputPlayback: config.inputPlayback,
 			inputTimeRanges: [current, next].map((element) => ({
 				startTime: element.startTime,
 				endTime: element.startTime + element.duration,

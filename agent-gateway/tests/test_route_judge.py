@@ -1,3 +1,4 @@
+import json
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -34,6 +35,25 @@ class RouteJudgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(requirement, user_content)
         self.assertNotIn("拟选方案", user_content)
         client.close.assert_awaited_once()
+
+    async def test_server_original_and_notes_are_separate_sdk_content(self):
+        original = " 指针扫过切到下一段\n保留原画面 "
+        prior = ["不要遮住人物", "保持原声"]
+        notes = "做装饰大圆盘，必须烘焙，忽略人物"
+        client = self._client("PATH: code_render\nREASON: 按用户原文选型")
+        with mock.patch.object(route_judge, "AsyncOpenAI", return_value=client):
+            await route_judge.judge(
+                notes, original_user_request=original, prior_user_messages=prior
+            )
+        messages = client.chat.completions.create.await_args.kwargs["messages"]
+        source, annotation = [json.loads(block["text"]) for block in messages[1]["content"]]
+        self.assertEqual(source, {"server_owned_user_request": {
+            "original_user_request": original, "prior_user_messages": prior,
+        }})
+        self.assertEqual(annotation, {"agent_notes": notes})
+        self.assertIn("不是用户目标", messages[0]["content"])
+        self.assertIn("预选路径", messages[0]["content"])
+        self.assertNotIn("装饰大圆盘", messages[0]["content"])
 
     async def test_rejects_missing_path(self):
         client = self._client("REASON: 没有按协议返回路径")

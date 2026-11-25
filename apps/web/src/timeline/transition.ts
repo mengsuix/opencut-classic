@@ -40,6 +40,8 @@ export const TRANSITION_TYPES: readonly TransitionType[] = [
 	"custom",
 ];
 
+export type TransitionInputPlayback = "timeline" | "motion";
+
 export interface TransitionConfig {
 	type: TransitionType;
 	/** Seconds. */
@@ -47,6 +49,7 @@ export interface TransitionConfig {
 	code?: string;
 	codeParams?: ParamValues;
 	layout?: "cut" | "center";
+	inputPlayback?: TransitionInputPlayback;
 }
 
 export function getCustomTransitionWindow({
@@ -97,7 +100,13 @@ export function buildTransitionFromParams({
 			.map(([key, value]) => [key.slice("transition.param.".length), value]),
 	);
 	const layout = params["transition.layout"] === "center" ? "center" : "cut";
-	return { type, duration, code, codeParams, layout };
+	const inputPlayback = params["transition.inputPlayback"];
+	return {
+		type, duration, code, codeParams, layout,
+		...(inputPlayback === "motion" || inputPlayback === "timeline"
+			? { inputPlayback }
+			: {}),
+	};
 }
 
 export function isActiveTransition(config: TransitionConfig): boolean {

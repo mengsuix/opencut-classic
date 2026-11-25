@@ -82,9 +82,12 @@ class GatewaySafetyTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_unfinished_previous_turn_blocks_new_query_on_timeout(self):
         service, state, client = self._state()
+        state.original_user_messages.append("previous original")
         clock = SimpleNamespace(time=mock.Mock(side_effect=[0, 21]))
-        with mock.patch("app.agent_service.asyncio.get_running_loop", return_value=clock):
+        with mock.patch("app.agent_service.asyncio.get_running_loop", return_value=clock), mock.patch("app.agent_service.db.execute", new=mock.AsyncMock()) as persist:
             events = [event async for event in service.send_message_stream("test", "new message")]
+        self.assertEqual(state.original_user_messages, ["previous original"])
+        persist.assert_not_awaited()
         client.interrupt.assert_awaited_once()
         client.query.assert_not_awaited()
         self.assertEqual(len(events), 1)
@@ -100,7 +103,9 @@ class GatewaySafetyTest(unittest.IsolatedAsyncioTestCase):
             return ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1, session_id="test")
         state.messages.put_nowait(result())
         client.query.side_effect = lambda _: state.messages.put_nowait(result())
-        events = [event async for event in service.send_message_stream("test", "new message")]
+        with mock.patch("app.agent_service.db.execute", new=mock.AsyncMock()):
+            events = [event async for event in service.send_message_stream("test", "new message")]
+        self.assertEqual(state.original_user_messages, ["new message"])
         client.query.assert_awaited_once_with("new message")
         self.assertEqual(events[-1].event, "result")
         self.assertEqual(state.turn_count, 1)

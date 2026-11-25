@@ -16,6 +16,7 @@ mock.module("@/wasm", () => ({
 	minMediaTime: ({ a, b }: { a: number; b: number }) => Math.min(a, b),
 }));
 
+const { mediaTime } = await import("@/wasm");
 const { resolveCodeTransitionLayout, isSameSourceCut } =
 	await import("../code-render-layout");
 
@@ -157,6 +158,88 @@ describe("resolveCodeTransitionLayout", () => {
 				layout: "center",
 			}).startTime,
 		).toBeCloseTo(12.2333 * TICKS);
+	});
+
+	test("motion centers different sources without changing geometry or audio", () => {
+		const a = { ...outgoing, isSourceAudioEnabled: true };
+		const b = { ...incoming, mediaId: "other", isSourceAudioEnabled: true };
+		const before = structuredClone({ a, b });
+		const result = resolveCodeTransitionLayout({
+			outgoing: a, incoming: b, duration: 1, inputPlayback: "motion",
+		});
+		expect(result.layout).toBe("center");
+		expect(result.startTime).toBeCloseTo(12.2333 * TICKS);
+		expect(result.endTime).toBeCloseTo(13.2333 * TICKS);
+		expect({ a, b }).toEqual(before);
+	});
+
+	test("motion rejects cut windows and nonzero gaps instead of freezing", () => {
+		for (const options of [
+			{ layout: "cut" },
+			{ incoming: { ...incoming, startTime: mediaTime({ ticks: incoming.startTime + 1 }) } },
+		]) {
+			expect(() => resolveCodeTransitionLayout({
+				outgoing, incoming, duration: 1, inputPlayback: "motion", ...options,
+			})).toThrow(/centered window/);
+		}
+	});
+
+	test("motion rejects still images and frozen sources", () => {
+		expect(() => resolveCodeTransitionLayout({
+			outgoing: { ...outgoing, type: "image" }, incoming,
+			duration: 1, inputPlayback: "motion",
+		})).toThrow(/video inputs/);
+		for (const inputs of [
+			{ outgoing: { ...outgoing, freeze: true }, incoming },
+			{ outgoing, incoming: { ...incoming, freeze: true } },
+		]) {
+			expect(() => resolveCodeTransitionLayout({
+				...inputs, duration: 1, inputPlayback: "motion",
+			})).toThrow(/freeze/);
+		}
+	});
+
+	test("motion requires a full project frame on both sides", () => {
+		expect(() => resolveCodeTransitionLayout({
+			outgoing, incoming, duration: 0.05, inputPlayback: "motion",
+			frameDuration: TICKS / 30,
+		})).toThrow(/project frame/);
+		expect(resolveCodeTransitionLayout({
+			outgoing, incoming, duration: 0.05, inputPlayback: "motion",
+			frameDuration: TICKS / 60,
+		}).layout).toBe("center");
+		expect(() => resolveCodeTransitionLayout({
+			outgoing: { ...outgoing, duration: mediaTime({ ticks: 10 }) },
+			incoming: { ...incoming, startTime: mediaTime({ ticks: outgoing.startTime + 10 }) },
+			duration: 1, inputPlayback: "motion",
+		})).toThrow(/project frame/);
+	});
+
+	test("motion rejects insufficient or unknown source footage within trims", () => {
+		for (const sourceDuration of [undefined, mediaTime({ ticks: 32 * TICKS })]) {
+			expect(() => resolveCodeTransitionLayout({
+				outgoing: { ...outgoing, sourceDuration },
+				incoming, duration: 1, inputPlayback: "motion",
+			})).toThrow(/source footage/);
+		}
+		expect(() => resolveCodeTransitionLayout({
+			outgoing, incoming: { ...incoming, trimEnd: mediaTime({ ticks: 10 * TICKS }) },
+			duration: 1, inputPlayback: "motion",
+		})).toThrow(/source footage/);
+	});
+
+	test("motion rejects keyframed source holds and invalid playback modes", () => {
+		expect(() => resolveCodeTransitionLayout({
+			outgoing: { ...outgoing, animations: {
+				"retime.sourceTime": { keys: [
+					{ id: "hold", time: mediaTime({ ticks: 0 }), value: 0, segmentToNext: "step", tangentMode: "flat" },
+				] },
+			} },
+			incoming, duration: 1, inputPlayback: "motion",
+		})).toThrow(/keyframed/);
+		expect(() => resolveCodeTransitionLayout({
+			outgoing, incoming, duration: 1, inputPlayback: "unknown",
+		})).toThrow(/inputPlayback/);
 	});
 
 	test("rejects unknown layouts without changing clips", () => {

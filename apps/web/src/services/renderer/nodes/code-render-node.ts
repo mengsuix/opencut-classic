@@ -1,4 +1,5 @@
 import type { ParamValues } from "@/params";
+import type { TransitionInputPlayback } from "@/timeline/transition";
 import { BaseNode, type AnyBaseNode } from "./base-node";
 import type { ResolvedVisualNodeState, VisualNodeParams } from "./visual-node";
 
@@ -8,6 +9,7 @@ export type CodeRenderNodeParams = VisualNodeParams & {
 	mode: CodeRenderMode;
 	code: string;
 	codeParams: ParamValues;
+	inputPlayback?: TransitionInputPlayback;
 	inputTimeRanges?: Array<{ startTime: number; endTime: number }>;
 };
 
@@ -39,6 +41,17 @@ export class CodeRenderNode extends BaseNode<
 			time >= this.params.timeOffset + this.params.duration
 		) {
 			return time;
+		}
+		if (this.params.inputPlayback === "motion") {
+			const startTime = this.params.timeOffset;
+			const endTime = startTime + this.params.duration;
+			const progress = (time - startTime) / this.params.duration;
+			const sampleStart = Math.max(startTime, range.startTime);
+			const sampleEnd = Math.min(endTime, range.endTime);
+			return Math.min(
+				sampleStart + progress * (sampleEnd - sampleStart),
+				range.endTime - 1,
+			);
 		}
 		return Math.max(range.startTime, Math.min(time, range.endTime - 1));
 	}

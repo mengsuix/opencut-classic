@@ -101,6 +101,7 @@ class _SessionState:
     # 断流回合可能正卡在长工具调用上、队列暂时为空，残留判断必须看它而不是看队列。
     turn_open: bool = False
     change_log: list[dict] = field(default_factory=list)
+    original_user_messages: list[str] = field(default_factory=list)
 
     def __post_init__(self):
         if self.last_activity == 0.0:
@@ -155,6 +156,14 @@ class AgentService:
         # CLI 会话数据落盘位置固定，Gateway 重启后 resume 才能找回上下文
         agent_env["CLAUDE_CONFIG_DIR"] = str(config_dir)
         change_log: list[dict] = []
+        original_user_messages: list[str] = []
+        if resume:
+            rows = await db.fetch(
+                "SELECT content FROM agent_messages "
+                "WHERE session_id = $1 AND role = 'user' ORDER BY created_at, id",
+                session_id,
+            )
+            original_user_messages.extend(row["content"] for row in rows)
 
         options = ClaudeAgentOptions(
             system_prompt=EDITOR_SYSTEM_PROMPT,
@@ -162,7 +171,11 @@ class AgentService:
             model=config.AGENT_MODEL,
             tools=OPENCUT_MCP_TOOLS,
             mcp_servers={
-                "opencut": build_editor_mcp_server(session_id, change_log=change_log)
+                "opencut": build_editor_mcp_server(
+                    session_id,
+                    change_log=change_log,
+                    original_user_messages=original_user_messages,
+                )
             },
             env=agent_env,
             # 服务端自动化场景无确认通道，工具面已由 tools 限定为编辑器 MCP 工具
@@ -185,6 +198,7 @@ class AgentService:
             created_at=time.time(),
             client=client,
             change_log=change_log,
+            original_user_messages=original_user_messages,
         )
         self._sessions[session_id] = state
 
@@ -290,6 +304,14 @@ class AgentService:
                 if dropped:
                     logger.info(f"[Agent] [{session_id[:8]}] 丢弃上一轮残留消息: {dropped} 条")
 
+                await db.execute(
+                    "INSERT INTO agent_messages (session_id, role, content, created_at) "
+                    "VALUES ($1, 'user', $2, $3)",
+                    session_id,
+                    message,
+                    time.time(),
+                )
+                state.original_user_messages.append(message)
                 state.change_log.clear()
                 state.turn_open = True
                 await state.client.query(message)

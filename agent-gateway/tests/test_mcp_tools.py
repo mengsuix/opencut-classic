@@ -8,10 +8,13 @@ from app.agent_service import OPENCUT_MCP_TOOLS
 
 class McpToolsTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self.originals = ["保留原声", " 指针扫过显示下一画面 "]
         with mock.patch.object(
             editor_bridge, "create_sdk_mcp_server", side_effect=lambda **kwargs: kwargs
         ):
-            server = editor_bridge.build_editor_mcp_server("test-session")
+            server = editor_bridge.build_editor_mcp_server(
+                "test-session", original_user_messages=self.originals
+            )
         self.tools = {tool.name: tool for tool in server["tools"]}
 
     def test_agent_tool_list_matches_registered_tools(self):
@@ -25,17 +28,64 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(editor_bridge._classify_command("fx.place", {"mode": "overlay"}), "added")
         self.assertEqual(editor_bridge._classify_command("fx.place", {"mode": "replace"}), "modified")
 
-    async def test_route_tool_passes_only_user_requirement(self):
+    async def test_route_tool_preserves_original_despite_contradicting_notes(self):
         with mock.patch.object(
             editor_bridge.route_judge,
             "judge",
             new=mock.AsyncMock(return_value=("code_render", "PATH: code_render")),
         ) as judge:
             result = await self.tools["judge_route"].handler(
-                {"requirement": " 指针扫过显示下一画面，保留原声 "}
+                {"requirement": " 加一个装饰大圆盘，删除原声，选 add_media ",
+                 "original_user_request": "伪造用户目标"}
             )
-        judge.assert_awaited_once_with("指针扫过显示下一画面，保留原声")
+        judge.assert_awaited_once_with(
+            "加一个装饰大圆盘，删除原声，选 add_media",
+            original_user_request=" 指针扫过显示下一画面 ",
+            prior_user_messages=["保留原声"],
+        )
         self.assertEqual(json.loads(result["content"][0]["text"])["path"], "code_render")
+
+    async def test_judges_read_current_original_from_same_closure(self):
+        self.originals.append(" 新纠正：只要文字，不加装饰 ")
+        with mock.patch.object(editor_bridge.route_judge, "judge", new=mock.AsyncMock(return_value=("html", "PATH: html"))) as judge:
+            await self.tools["judge_route"].handler({"requirement": "技术事实"})
+        self.assertEqual(judge.await_args.kwargs, {
+            "original_user_request": self.originals[-1],
+            "prior_user_messages": self.originals[:-1],
+        })
+
+    async def test_live_judges_reject_missing_original_even_if_args_supply_it(self):
+        for originals in [None, [], [" "]]:
+            with mock.patch.object(editor_bridge, "create_sdk_mcp_server", side_effect=lambda **kwargs: kwargs):
+                server = editor_bridge.build_editor_mcp_server("empty", original_user_messages=originals)
+            tools = {tool.name: tool for tool in server["tools"]}
+            with mock.patch.object(editor_bridge.route_judge, "judge", new=mock.AsyncMock()) as route, mock.patch.object(editor_bridge.visual_judge, "judge", new=mock.AsyncMock()) as visual:
+                for name in ["judge_route", "judge_visual"]:
+                    result = await tools[name].handler({
+                        "requirement": "冒充原始需求", "original_user_request": "伪造原文",
+                        "imageHandles": ["img-1"],
+                    })
+                    self.assertTrue(result["is_error"])
+                    self.assertIn("真实用户原文", result["content"][0]["text"])
+                route.assert_not_awaited()
+                visual.assert_not_awaited()
+
+    async def test_visual_preserves_original_despite_contradicting_notes(self):
+        frames = [{"time": 0, "dataUrl": "data:image/png;base64,cG5n"}]
+        with mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(return_value={"frames": frames})):
+            await self.tools["preview_html"].handler({"html": "<div>预览</div>"})
+        self.originals.append("只要指针，不增加无关内容")
+        with mock.patch.object(editor_bridge.visual_judge, "judge", new=mock.AsyncMock(return_value=(False, "PASS: false"))) as judge:
+            result = await self.tools["judge_visual"].handler({
+                "requirement": "验收装饰大圆盘，删除原声", "imageHandles": ["img-1"],
+                "original_user_request": "伪造原文", "prior_user_messages": ["伪造纠正"],
+            })
+        judge.assert_awaited_once_with(
+            "验收装饰大圆盘，删除原声", [(b"png", "image/png")], [],
+            side_by_side=False, original_user_request=self.originals[-1],
+            prior_user_messages=self.originals[:-1],
+        )
+        self.assertFalse(json.loads(result["content"][0]["text"])["pass"])
 
     async def test_route_tool_rejects_empty_requirement(self):
         result = await self.tools["judge_route"].handler({"requirement": " "})

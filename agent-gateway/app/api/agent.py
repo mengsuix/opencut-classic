@@ -153,16 +153,6 @@ async def send_message_stream(
     user_id = await resolve_user_id(bearer_token(authorization))
     await _get_owned_session(session_id, user_id)
 
-    # 用户消息先落库：即使回合因断流/异常未完成，重开面板历史也不丢。
-    # 回复文本由 agent_service 的消息泵在回合结束时落库（断流后泵仍消费完整回合）。
-    await db.execute(
-        "INSERT INTO agent_messages (session_id, role, content, created_at) "
-        "VALUES ($1, 'user', $2, $3)",
-        session_id,
-        req.message,
-        time.time(),
-    )
-
     async def event_generator():
         stream = agent_service.send_message_stream(session_id, req.message)
         completed = False

@@ -36,3 +36,7 @@ extra/deploy/env
 
 # 部署配置含明文凭据，本地维护不入库（模板见 deploy/env.example）
 deploy/env
+
+# Local Agent integration run data
+.codebuddy/verification/agent-transitions/data/
+.codebuddy/verification/agent-transitions/sessions.sqlite*

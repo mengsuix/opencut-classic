@@ -322,6 +322,111 @@ describe("MCP method contracts", () => {
 		expect(tracks.main.elements[0].params["transition.layout"]).toBe("center");
 	});
 
+	test("motion command persists centered sampling without changing timeline or audio", () => {
+		const { tracks, writes, run } = fixture([
+			{ ...video("a"), isSourceAudioEnabled: true },
+			{ ...video("b", 7000), isSourceAudioEnabled: true },
+			video("c", 9000),
+		]);
+		const before = tracks.main.elements.map(({ params: _params, ...element }) => element);
+		const result = run("code_render.apply", {
+			mode: "transition", trackId: "main", elementId: "a", duration: 1,
+			code: "function render() {}", inputPlayback: "motion",
+		});
+		expect(result).toMatchObject({
+			inputPlayback: "motion", layout: "center", startTime: 6.5, endTime: 7.5,
+			sampling: {
+				strategy: "window-relative", audioRetimed: false,
+				outgoing: { startTime: 6.5, endTime: 7, endExclusive: true },
+				incoming: { startTime: 7, endTime: 7.5, endExclusive: true },
+			},
+			adjustment: { timelineShortenedBy: 0, shiftedFollowingElements: 0 },
+		});
+		expect(tracks.main.elements[0].params["transition.inputPlayback"]).toBe("motion");
+		expect(tracks.main.elements.map(({ params: _params, ...element }) => element)).toEqual(before);
+		expect(writes).toHaveBeenCalledTimes(1);
+	});
+
+	test("default timeline overwrites stale motion and effects clear its parameter", () => {
+		const { tracks, run } = fixture([video("a"), video("b", 7000)]);
+		const args = {
+			mode: "transition", trackId: "main", elementId: "a", duration: 1,
+			code: "function render() {}",
+		};
+		run("code_render.apply", { ...args, inputPlayback: "motion" });
+		expect(run("code_render.apply", args)).toMatchObject({
+			inputPlayback: "timeline", sampling: { strategy: "timeline-clamped" },
+		});
+		expect(tracks.main.elements[0].params["transition.inputPlayback"]).toBe("timeline");
+		run("code_render.apply", { ...args, inputPlayback: "motion" });
+		run("code_render.apply", { ...args, mode: "effect" });
+		expect(tracks.main.elements[0].params["transition.inputPlayback"]).toBe("");
+	});
+
+	test("motion rejects invalid windows and frozen inputs before mutation", () => {
+		for (const options of [
+			{ args: { layout: "cut" } },
+			{ incoming: { ...video("b", 7000), startTime: 7001 as MediaTime } },
+			{ outgoing: { ...video("a"), freeze: true } },
+			{ incoming: { ...video("b", 7000), freeze: true } },
+			{ outgoing: { ...video("a"), sourceDuration: 1000 as MediaTime } },
+			{ args: { duration: 0.05 } },
+		]) {
+			const { tracks, writes, run } = fixture([
+				options.outgoing ?? video("a"), options.incoming ?? video("b", 7000),
+			]);
+			const before = structuredClone(tracks);
+			expect(() => run("code_render.apply", {
+				mode: "transition", trackId: "main", elementId: "a", duration: 1,
+				code: "function render() {}", inputPlayback: "motion", ...options.args,
+			})).toThrow(/motion/);
+			expect(writes).not.toHaveBeenCalled();
+			expect(tracks).toEqual(before);
+		}
+	});
+
+	test("motion rejects unknown source footage and still images before mutation", () => {
+		const { writes, run, editor } = fixture([video("a"), video("b", 7000)]);
+		spyOn(editor.media, "getAssets").mockReturnValue([]);
+		const args = {
+			mode: "transition", trackId: "main", elementId: "a", duration: 1,
+			code: "function render() {}", inputPlayback: "motion",
+		};
+		expect(() => run("code_render.apply", args)).toThrow(/source footage/);
+		expect(writes).not.toHaveBeenCalled();
+		const imageFixture = fixture([video("a"), video("b", 7000)]);
+		imageFixture.tracks.main.elements[0] = { ...video("a"), type: "image" };
+		expect(() => imageFixture.run("code_render.apply", args)).toThrow(/video inputs/);
+		expect(imageFixture.writes).not.toHaveBeenCalled();
+	});
+
+	test("inputPlayback is rejected in other modes and invalid values never write", () => {
+		const { writes, run, execute } = fixture([video("a"), video("b", 7000)]);
+		for (const mode of ["generator", "effect"]) {
+			expect(() => run("code_render.apply", {
+				mode, trackId: "main", elementId: "a", duration: 1,
+				code: "function render() {}", inputPlayback: "motion",
+			})).toThrow(/transition mode/);
+		}
+		for (const inputPlayback of ["invalid", false, null]) {
+			expect(() => run("code_render.apply", {
+				mode: "transition", trackId: "main", elementId: "a", duration: 1,
+				code: "function render() {}", inputPlayback,
+			})).toThrow(/inputPlayback/);
+		}
+		expect(writes).not.toHaveBeenCalled();
+		expect(execute).not.toHaveBeenCalled();
+	});
+
+	test("motion command uses the current rational project frame rate", () => {
+		const { run, editor } = fixture([video("a"), video("b", 7000)]);
+		editor.project.getActive().settings.fps = { numerator: 60, denominator: 1 };
+		expect(run("code_render.apply", {
+			mode: "transition", trackId: "main", elementId: "a", duration: 0.05,
+			code: "function render() {}", inputPlayback: "motion",
+		})).toMatchObject({ inputPlayback: "motion" });
+	});
+
 	test("mask keyframes preserve stored fractions through the real command and resolver", () => {
 		const { run, editor, upsert } = fixture([video("a")]);
 		const { maskId } = run("masks.add", {

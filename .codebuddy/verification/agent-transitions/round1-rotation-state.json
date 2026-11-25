@@ -1,0 +1,111 @@
+{
+  "project": {
+    "id": "3cd3f495-2f79-4335-be75-f88d8677346a",
+    "name": "双画面旋转验收-20261125",
+    "settings": {
+      "fps": {
+        "numerator": 30,
+        "denominator": 1
+      },
+      "canvasSize": {
+        "width": 640,
+        "height": 360
+      },
+      "canvasSizeMode": "preset",
+      "lastCustomCanvasSize": null,
+      "originalCanvasSize": {
+        "width": 640,
+        "height": 360
+      },
+      "background": {
+        "type": "color",
+        "color": "#000000"
+      }
+    }
+  },
+  "scenes": [
+    {
+      "id": "d5ca6c60-66db-4435-9e74-c54f75fcdf19",
+      "name": "场景一"
+    }
+  ],
+  "activeSceneId": "d5ca6c60-66db-4435-9e74-c54f75fcdf19",
+  "duration": 8,
+  "playback": {
+    "time": 0,
+    "isPlaying": false,
+    "volume": 1,
+    "muted": false
+  },
+  "selection": {
+    "kind": null,
+    "elements": [],
+    "keyframes": [],
+    "maskPoints": null
+  },
+  "history": {
+    "canUndo": true,
+    "canRedo": false
+  },
+  "tracks": {
+    "main": {
+      "id": "920a426a-093c-4f56-a2ef-af72b7deed43",
+      "name": "主轨道",
+      "type": "video",
+      "elements": [
+        {
+          "type": "video",
+          "mediaId": "344973fe-fe3b-4d19-bf9b-537682ecd377",
+          "startTime": 0,
+          "duration": 4,
+          "name": "Moving A then B",
+          "id": "5df0e82a-cf05-48e9-913d-a2b7d72f3571",
+          "trimStart": 0,
+          "trimEnd": 4,
+          "params": {
+            "transition.type": "custom",
+            "transition.duration": 2,
+            "transition.code": "function pick(s){ if(!s) return null; return s.image || s.canvas || s.bitmap || s.source || s.element || s; }\nfunction dims(img){ return [img.videoWidth || img.naturalWidth || img.width || 1, img.videoHeight || img.naturalHeight || img.height || 1]; }\n\nfunction render(ctx, frame){\n  const W = frame.width, H = frame.height;\n  const A = pick(frame.inputs && frame.inputs[0]);\n  const B = pick(frame.inputs && frame.inputs[1]);\n  ctx.clearRect(0, 0, W, H);\n  if(!A || !B) return;\n\n  const p = Math.max(0, Math.min(1, frame.progress));\n  const e = 0.5 - 0.5 * Math.cos(Math.PI * p);\n  const theta = -Math.PI/2 * e;\n  const q = Math.min(1, Math.min(p, 1 - p) / 0.18);\n  const zoom = 1 + 0.13 * q * q * (3 - 2 * q);\n\n  const D = 8;\n  const half = 1;\n  const b = (H/W) * half;\n  const fz = (W/2) * (D - half) * zoom;\n  const c = Math.cos(theta), s = Math.sin(theta);\n\n  const showA = c * D > 1;\n  const showB = -s * D > 1;\n\n  function proj(face, u, v){\n    let x, z;\n    if(face === 0){ x = u*half*c + half*s; z = -u*half*s + half*c; }\n    else { x = half*c + (-u*half)*s; z = -half*s + (-u*half)*c; }\n    const d = D - z;\n    return [W/2 + fz*x/d, H/2 + fz*(v*b)/d];\n  }\n\n  function facePath(face){\n    const pts = [proj(face,-1,1), proj(face,1,1), proj(face,1,-1), proj(face,-1,-1)];\n    ctx.beginPath();\n    ctx.moveTo(pts[0][0], pts[0][1]);\n    for(let i=1;i<4;i++) ctx.lineTo(pts[i][0], pts[i][1]);\n    ctx.closePath();\n  }\n\n  function drawFace(img, face){\n    const [iw, ih] = dims(img);\n    const N = 120;\n    for(let i=0;i<N;i++){\n      const u0 = -1 + 2*i/N, u1 = -1 + 2*(i+1)/N;\n      const t0 = proj(face, u0, 1), t1 = proj(face, u1, 1);\n      const b0 = proj(face, u0, -1), b1 = proj(face, u1, -1);\n      const x0 = Math.min(t0[0], t1[0]), x1 = Math.max(t0[0], t1[0]);\n      const ty = (t0[1] + t1[1]) * 0.5, by = (b0[1] + b1[1]) * 0.5;\n      const sx0 = (u0 + 1) * 0.5 * iw, sx1 = (u1 + 1) * 0.5 * iw;\n      ctx.drawImage(img, sx0, 0, Math.max(0.01, sx1 - sx0), ih, x0 - 0.9, ty - 1.4, (x1 - x0) + 1.8, (by - ty) + 2.8);\n    }\n  }\n\n  const depth = Math.sin(2 * Math.abs(theta));\n  const seam = proj(0, 1, 0)[0];\n\n  function shade(face, farU, amount){\n    if(amount <= 0.002) return;\n    const far = proj(face, farU, 0)[0];\n    const g = ctx.createLinearGradient(seam, 0, far, 0);\n    g.addColorStop(0, 'rgba(0,0,0,0)');\n    g.addColorStop(1, 'rgba(0,0,0,' + amount.toFixed(3) + ')');\n    facePath(face);\n    ctx.fillStyle = g;\n    ctx.fill();\n  }\n\n  if(showA){\n    drawFace(A, 0);\n    shade(0, -1, 0.22 * depth);\n  }\n  if(showB){\n    drawFace(B, 1);\n    shade(1, 1, 0.18 * depth);\n  }\n}\n",
+            "transition.layout": "center",
+            "transition.inputPlayback": "motion"
+          }
+        },
+        {
+          "type": "video",
+          "mediaId": "344973fe-fe3b-4d19-bf9b-537682ecd377",
+          "startTime": 4,
+          "duration": 4,
+          "name": "Moving A then B",
+          "id": "c03082ab-8442-4d3b-a39a-a5315f2a1a34",
+          "trimStart": 4,
+          "trimEnd": 0,
+          "params": {}
+        }
+      ],
+      "muted": false,
+      "hidden": false
+    },
+    "overlay": [],
+    "audio": []
+  },
+  "trackOrder": [
+    {
+      "row": 0,
+      "id": "920a426a-093c-4f56-a2ef-af72b7deed43",
+      "type": "video",
+      "name": "主轨道"
+    }
+  ],
+  "mediaAssets": [
+    {
+      "id": "344973fe-fe3b-4d19-bf9b-537682ecd377",
+      "name": "moving-A-to-B.mp4",
+      "type": "video",
+      "duration": 8,
+      "width": 640,
+      "height": 360,
+      "hasAudio": true
+    }
+  ],
+  "missingMedia": []
+}

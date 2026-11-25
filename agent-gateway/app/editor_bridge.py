@@ -233,8 +233,12 @@ def format_change_summary(change_log: list[dict]) -> str:
     return "\n\n实际执行记录：" + "、".join(parts) + "。" if parts else ""
 
 
-def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = None):
-    """为某个 session 构建 in-process MCP server（工具闭包绑定 session_id）"""
+def build_editor_mcp_server(
+    session_id: str,
+    change_log: list[dict] | None = None,
+    original_user_messages: list[str] | None = None,
+):
+    """为某个 session 构建 MCP server，闭包读取服务端维护的用户原文。"""
 
     # 图片句柄缓存：模型能"看"图但无法在工具参数里复述图片原文，
     # 故回传给模型的图片同时在此登记 img-N 句柄，judge_visual 等工具
@@ -894,9 +898,9 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
 
     @tool(
         "judge_route",
-        "独立选型裁判：自定义视觉或转场实施前，把用户需求与已知约束交给裁判，由裁判独立选择"
+        "独立选型裁判：自定义视觉或转场实施前，由裁判依据 gateway 提供的真实用户原文独立选择"
         "实现路径并给出理由；主 agent 不先拟选路径，也不要求把各路线都试做一遍。"
-        "requirement 只写用户目标、使用场景、硬性约束和已知事实，不写你倾向的实现方式。"
+        "requirement 只写补充技术事实、工具约束与关注点，不得新增或改写用户目标，不写预选路径。"
         "返回 path 为 builtin/html/code_render/mask/add_media/mixed。按裁判选择的路径实施；"
         "若工具或编辑器状态提供新的约束，把新事实补充进 requirement 后重新选型。"
         "裁判不评估最终画面，视觉验收仍使用 judge_visual。",
@@ -905,7 +909,7 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
             "properties": {
                 "requirement": {
                     "type": "string",
-                    "description": "用户目标、使用场景、硬性约束和已知事实；不要写预选实现路径",
+                    "description": "补充技术事实、工具约束与关注点；不是用户目标，不要写预选路径",
                 },
             },
             "required": ["requirement"],
@@ -915,15 +919,22 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
         requirement = args.get("requirement")
         if not isinstance(requirement, str) or not requirement.strip():
             return _error("缺少必填参数: requirement")
+        originals = list(original_user_messages or [])
+        if not originals or not originals[-1].strip():
+            return _error("缺少本轮真实用户原文，无法选型；请发送用户消息后重试")
         try:
-            path, verdict = await route_judge.judge(requirement.strip())
+            path, verdict = await route_judge.judge(
+                requirement.strip(),
+                original_user_request=originals[-1],
+                prior_user_messages=originals[:-1],
+            )
         except Exception as e:
             return _error(f"选型裁判调用失败: {type(e).__name__}: {e}")
         return _text({"path": path, "verdict": verdict})
 
     @tool(
         "judge_visual",
-        "独立视觉评委：一次独立的 LLM 调用，检查效果图是否满足你写的 requirement，"
+        "独立视觉评委：一次独立的 LLM 调用，依据 gateway 提供的真实用户原文检查效果图，"
         "返回 pass/fail 与逐条理由。用作自定义视觉（HTML 特效、复刻样式）向用户汇报完成前的"
         "验收门禁——你自己的截图检查是初审，它是终审。"
         "图片来源：实时 code_render/活特效用 get_preview_frame/get_preview_sequence 获取"
@@ -931,11 +942,8 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
         "read_media/get_preview_frame 读取——它们的 JSON 结果里有 imageHandle 字段；效果图"
         "句柄传 imageHandles（1~4 个），任务涉及源图时其句柄传 referenceHandles（0~4 个）。"
         "参考图句柄一经在此使用即固定、永不淘汰，同一张参考图可锚定多轮迭代。"
-        "REQUIREMENT 写法：验收标准写在样式/颜色/结构/文字内容层面（如「藏青胶囊、全圆端、"
-        "浅蓝发光描边；左侧实心五角星徽标；文字逐字 Business gets handed out」）。"
-        "绝不写像素级数值——评委默认忽略像素级差异（描边粗细、发光强度、几像素偏移）与背景"
-        "差异（参考帧可能带无关视频背景；只比对目标内容本体），除非你明确要求像素级一致。"
-        "评委只按这段文字判——没写的不扣分。"
+        "requirement 只写技术事实、图片说明与检查关注点，不能新增、放宽或改写用户目标；"
+        "原始需求与仍适用的历史纠正由 gateway 独立提供，缺少真实用户原文时拒绝评审。"
         "SIDE-BY-SIDE：恰好 1 效果图 + 1 参考图的复刻核对，设 sideBySide=true——两图拼成"
         "同尺度单图再评，避免跨图尺度/色差误判。pass=false 时按给出的理由迭代（改 HTML、"
         "重渲预览、重新评审）；通过后才可汇报完成。",
@@ -944,7 +952,7 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
             "properties": {
                 "requirement": {
                     "type": "string",
-                    "description": "验收标准：结果必须满足什么，包括参考图的使用方式（精确复刻还是风格借鉴）",
+                    "description": "技术事实、图片说明与检查关注点；不是验收标准，不得增添或放宽用户要求",
                 },
                 "imageHandles": {
                     "type": "array",
@@ -968,6 +976,9 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
         requirement = args.get("requirement")
         if not isinstance(requirement, str) or not requirement.strip():
             return _error("缺少必填参数: requirement")
+        originals = list(original_user_messages or [])
+        if not originals or not originals[-1].strip():
+            return _error("缺少本轮真实用户原文，无法验收；请发送用户消息后重试")
 
         def _resolve_handles(key: str, lo: int, hi: int) -> list[tuple[bytes, str]] | dict:
             handles = args.get(key)
@@ -1010,6 +1021,8 @@ def build_editor_mcp_server(session_id: str, change_log: list[dict] | None = Non
             passed, verdict = await visual_judge.judge(
                 requirement.strip(), result_images, reference_images,
                 side_by_side=side_by_side,
+                original_user_request=originals[-1],
+                prior_user_messages=originals[:-1],
             )
         except Exception as e:
             return _error(f"评委调用失败: {type(e).__name__}: {e}")

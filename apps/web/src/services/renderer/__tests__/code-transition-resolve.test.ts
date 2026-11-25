@@ -47,6 +47,7 @@ mock.module("@/services/video-cache/service", () => ({
 const { buildScene } = await import("../scene-builder");
 const { resolveRenderTree } = await import("../resolve");
 const { CodeRenderNode } = await import("../nodes/code-render-node");
+const { VideoNode } = await import("../nodes/video-node");
 const { resolveEffectiveAudioGain } = await import("@/timeline/audio-state");
 const originalOffscreenCanvas = globalThis.OffscreenCanvas;
 beforeAll(() => {
@@ -90,10 +91,12 @@ function scene({
 	third = false,
 	layout = "center",
 	rate = 1,
+	inputPlayback = "timeline",
 } = {}) {
 	const a = video("a", 0);
 	a.params["transition.duration"] = duration;
 	a.params["transition.layout"] = layout;
+	a.params["transition.inputPlayback"] = inputPlayback;
 	if (rate !== 1) a.retime = { rate };
 	const b = video("b", 2000 + gap);
 	const elements = [a, b];
@@ -147,6 +150,79 @@ const pixel = (source: CanvasImageSource) =>
 	);
 
 describe("code transition scene and real resolver", () => {
+	test("motion resolves independent moving same-source tail and head frames", async () => {
+		const node = customNode(scene({ inputPlayback: "motion" }));
+		expect(node.params.inputPlayback).toBe("motion");
+		for (const [time, sourceTimes] of [
+			[1750, [1.625, 2.125]],
+			[2000, [1.75, 2.25]],
+			[2250, [1.875, 2.375]],
+			[2499, [1.999, 2.4995]],
+		] as const) {
+			requests.length = 0;
+			await resolveRenderTree({ node, renderer, time, requestId: Symbol() });
+			expect(requests.map((item) => item.time)).toEqual([...sourceTimes]);
+			expect(requests.every((item) => item.prefetch === false)).toBe(true);
+			const a = node.outgoing.resolved as { source: CanvasImageSource };
+			const b = node.incoming.resolved as { source: CanvasImageSource };
+			expect(a.source).not.toBe(b.source);
+			expect(pixel(a.source)).toEqual([255, 0, 0, 255]);
+			expect(pixel(b.source)).toEqual([0, 0, 255, 255]);
+		}
+	});
+
+	test("motion restores unretimed source frames at both transition endpoints", async () => {
+		const node = customNode(scene({ inputPlayback: "motion" }));
+		for (const [time, sourceTimes] of [
+			[1500, [1.5]],
+			[2500, [2.5]],
+		] as const) {
+			requests.length = 0;
+			await resolveRenderTree({ node, renderer, time, requestId: Symbol() });
+			expect(requests.map((item) => item.time)).toEqual([...sourceTimes]);
+		}
+	});
+
+	test("motion preserves video geometry, original retime and source audio", () => {
+		const timeline = customNode(scene());
+		const motion = customNode(scene({ inputPlayback: "motion" }));
+		expect(motion.params.inputTimeRanges).toEqual(timeline.params.inputTimeRanges);
+		for (let index = 0; index < 2; index++) {
+			const actualNode = motion.children[index];
+			const expectedNode = timeline.children[index];
+			if (!(actualNode instanceof VideoNode) || !(expectedNode instanceof VideoNode)) {
+				throw new Error("Expected original video inputs");
+			}
+			const actual = actualNode.params;
+			expect(actual).toEqual({
+				...expectedNode.params,
+				transitionIn: actual.transitionIn,
+				transitionOut: actual.transitionOut,
+				file: actual.file,
+			});
+		}
+		const element = video("a", 0);
+		const original = { ...element, params: {} };
+		element.params["transition.inputPlayback"] = "motion";
+		for (const localTime of [1.5, 1.75, 1.999]) {
+			expect(resolveEffectiveAudioGain({ element, localTime })).toBe(
+				resolveEffectiveAudioGain({ element: original, localTime }),
+			);
+		}
+	});
+
+	test("motion retains the shot's original constant-rate time mapping", async () => {
+		const node = customNode(scene({ inputPlayback: "motion", rate: 0.5 }));
+		requests.length = 0;
+		await resolveRenderTree({
+			node,
+			renderer,
+			time: 2000,
+			requestId: Symbol(),
+		});
+		expect(requests.map((item) => item.time)).toEqual([0.875, 2.25]);
+	});
+
 	test("builds a centered window and keeps original source ranges", () => {
 		const node = customNode(scene());
 		expect(node.params.timeOffset).toBe(1500);

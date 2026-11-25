@@ -16,6 +16,8 @@ export type CanvasRendererParams = {
 	fps: FrameRate;
 };
 
+let renderSlot: Promise<void> = Promise.resolve();
+
 export class CanvasRenderer {
 	canvas: OffscreenCanvas;
 	context: OffscreenCanvasRenderingContext2D;
@@ -57,6 +59,7 @@ export class CanvasRenderer {
 		cancelVideoDecode = false,
 		requestId,
 		shouldRender,
+		targetCanvas,
 	}: {
 		node: AnyBaseNode;
 		time: number;
@@ -64,46 +67,69 @@ export class CanvasRenderer {
 		cancelVideoDecode?: boolean;
 		requestId?: symbol;
 		shouldRender?: () => boolean;
+		targetCanvas?: HTMLCanvasElement;
 	}) {
-		const renderRequestId = requestId ?? Symbol("canvas-render");
-		throwIfAborted(signal);
-		await measureSpanAsync({
-			name: "resolve",
-			fn: () =>
-				resolveRenderTree({
-					node,
-					renderer: this,
-					time,
-					signal,
-					cancelVideoDecode,
-					requestId: renderRequestId,
-				}),
+		const task = renderSlot.then(async () => {
+			const renderRequestId = requestId ?? Symbol("canvas-render");
+			throwIfAborted(signal);
+			if (shouldRender && !shouldRender()) return;
+			await measureSpanAsync({
+				name: "resolve",
+				fn: () =>
+					resolveRenderTree({
+						node,
+						renderer: this,
+						time,
+						signal,
+						cancelVideoDecode,
+						requestId: renderRequestId,
+					}),
+			});
+			throwIfAborted(signal);
+			const { frame, textures } = await measureSpanAsync({
+				name: "buildFrame",
+				fn: () =>
+					buildFrameDescriptor({ node, renderer: this, signal, shouldRender }),
+			});
+			throwIfAborted(signal);
+			// A newer render can supersede this one while it awaited resolve/build.
+			// Skipping the upload + present step keeps a stale frame from
+			// overwriting the compositor output, and avoids evicting textures the
+			// newer render still needs (syncTextures releases anything not in its
+			// own list).
+			if (shouldRender && !shouldRender()) return;
+			wasmCompositor.ensureInitialized({
+				width: this.width,
+				height: this.height,
+			});
+			measureSpanSync({
+				name: "syncTextures",
+				fn: () => wasmCompositor.syncTextures(textures),
+			});
+			measureSpanSync({
+				name: "renderFrame",
+				fn: () => wasmCompositor.render(frame),
+			});
+			if (targetCanvas) {
+				const ctx = targetCanvas.getContext("2d");
+				if (!ctx) {
+					throw new Error("Failed to get target canvas context");
+				}
+				measureSpanSync({
+					name: "drawImage",
+					fn: () =>
+						ctx.drawImage(
+							wasmCompositor.getCanvas(),
+							0,
+							0,
+							targetCanvas.width,
+							targetCanvas.height,
+						),
+				});
+			}
 		});
-		throwIfAborted(signal);
-		const { frame, textures } = await measureSpanAsync({
-			name: "buildFrame",
-			fn: () =>
-				buildFrameDescriptor({ node, renderer: this, signal, shouldRender }),
-		});
-		throwIfAborted(signal);
-		// A newer render can supersede this one while it awaited resolve/build.
-		// Skipping the upload + present step keeps a stale frame from
-		// overwriting the compositor output, and avoids evicting textures the
-		// newer render still needs (syncTextures releases anything not in its
-		// own list).
-		if (shouldRender && !shouldRender()) return;
-		wasmCompositor.ensureInitialized({
-			width: this.width,
-			height: this.height,
-		});
-		measureSpanSync({
-			name: "syncTextures",
-			fn: () => wasmCompositor.syncTextures(textures),
-		});
-		measureSpanSync({
-			name: "renderFrame",
-			fn: () => wasmCompositor.render(frame),
-		});
+		renderSlot = task.catch(() => {});
+		return task;
 	}
 
 	async renderToCanvas({
@@ -115,24 +141,7 @@ export class CanvasRenderer {
 		time: number;
 		targetCanvas: HTMLCanvasElement;
 	}) {
-		await this.render({ node, time });
-
-		const ctx = targetCanvas.getContext("2d");
-		if (!ctx) {
-			throw new Error("Failed to get target canvas context");
-		}
-
-		measureSpanSync({
-			name: "drawImage",
-			fn: () =>
-				ctx.drawImage(
-					wasmCompositor.getCanvas(),
-					0,
-					0,
-					targetCanvas.width,
-					targetCanvas.height,
-				),
-		});
+		await this.render({ node, time, targetCanvas });
 		onRenderPerfFrameComplete();
 	}
 }

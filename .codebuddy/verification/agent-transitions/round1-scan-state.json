@@ -1,0 +1,111 @@
+{
+  "project": {
+    "id": "12da8f1d-bab2-4f7f-84a5-2909ac1b5574",
+    "name": "扫描转场验收-20261125",
+    "settings": {
+      "fps": {
+        "numerator": 30,
+        "denominator": 1
+      },
+      "canvasSize": {
+        "width": 640,
+        "height": 360
+      },
+      "canvasSizeMode": "preset",
+      "lastCustomCanvasSize": null,
+      "originalCanvasSize": {
+        "width": 640,
+        "height": 360
+      },
+      "background": {
+        "type": "color",
+        "color": "#000000"
+      }
+    }
+  },
+  "scenes": [
+    {
+      "id": "26fda888-ac25-4c30-95ed-4008433abab1",
+      "name": "场景一"
+    }
+  ],
+  "activeSceneId": "26fda888-ac25-4c30-95ed-4008433abab1",
+  "duration": 8,
+  "playback": {
+    "time": 0,
+    "isPlaying": false,
+    "volume": 1,
+    "muted": false
+  },
+  "selection": {
+    "kind": null,
+    "elements": [],
+    "keyframes": [],
+    "maskPoints": null
+  },
+  "history": {
+    "canUndo": true,
+    "canRedo": false
+  },
+  "tracks": {
+    "main": {
+      "id": "8398a09b-50f2-457f-94d3-c5de03570c14",
+      "name": "主轨道",
+      "type": "video",
+      "elements": [
+        {
+          "type": "video",
+          "mediaId": "dad6b437-7f53-4cd4-8ec4-b34ec072909a",
+          "startTime": 0,
+          "duration": 4,
+          "name": "Moving A then B",
+          "id": "2badbc8f-b8b6-472e-8aea-e015c5d61e8d",
+          "trimStart": 0,
+          "trimEnd": 4,
+          "params": {
+            "transition.type": "custom",
+            "transition.duration": 2,
+            "transition.code": "function render(ctx, frame) {\n  const { inputs, progress, width, height } = frame;\n  const a = inputs && inputs[0];\n  const b = inputs && inputs[1];\n  ctx.clearRect(0, 0, width, height);\n  if (a) ctx.drawImage(a, 0, 0, width, height);\n\n  const p = Math.max(0, Math.min(1, progress || 0));\n  const cx = width / 2;\n  const cy = height / 2;\n  const start = -Math.PI / 2;\n  const ang = start + p * Math.PI * 2;\n  const R = Math.hypot(width, height) * 1.2;\n\n  if (p > 0 && b) {\n    ctx.save();\n    ctx.beginPath();\n    ctx.moveTo(cx, cy);\n    ctx.arc(cx, cy, R, start, ang, false);\n    ctx.closePath();\n    ctx.clip();\n    ctx.drawImage(b, 0, 0, width, height);\n    ctx.restore();\n  }\n\n  const S = Math.min(width / 640, height / 360);\n  const dx = Math.cos(ang);\n  const dy = Math.sin(ang);\n  let len = R;\n  if (Math.abs(dx) > 1e-6) len = Math.min(len, (dx > 0 ? (width - cx) : cx) / Math.abs(dx));\n  if (Math.abs(dy) > 1e-6) len = Math.min(len, (dy > 0 ? (height - cy) : cy) / Math.abs(dy));\n  len += 18 * S;\n\n  const back = 22 * S;\n  const halfW = 3.8 * S;\n  const tipX = cx + dx * len;\n  const tipY = cy + dy * len;\n  const bx = cx - dx * back;\n  const by = cy - dy * back;\n  const px = -dy;\n  const py = dx;\n\n  ctx.save();\n  ctx.shadowColor = 'rgba(0,0,0,0.28)';\n  ctx.shadowBlur = 8 * S;\n  ctx.shadowOffsetX = 1.5 * S;\n  ctx.shadowOffsetY = 2.5 * S;\n\n  ctx.beginPath();\n  ctx.moveTo(tipX, tipY);\n  ctx.lineTo(bx + px * halfW, by + py * halfW);\n  ctx.lineTo(bx - px * halfW, by - py * halfW);\n  ctx.closePath();\n  ctx.lineJoin = 'round';\n  ctx.strokeStyle = 'rgba(10,14,20,0.62)';\n  ctx.lineWidth = 3.4 * S;\n  ctx.stroke();\n  ctx.fillStyle = '#FFFFFF';\n  ctx.fill();\n\n  ctx.beginPath();\n  ctx.arc(cx, cy, 9 * S, 0, Math.PI * 2);\n  ctx.strokeStyle = 'rgba(10,14,20,0.62)';\n  ctx.lineWidth = 3 * S;\n  ctx.stroke();\n  ctx.fillStyle = '#FFFFFF';\n  ctx.fill();\n\n  ctx.shadowColor = 'transparent';\n  ctx.fillStyle = 'rgba(20,20,24,0.92)';\n  ctx.beginPath();\n  ctx.arc(cx, cy, 2.8 * S, 0, Math.PI * 2);\n  ctx.fill();\n  ctx.restore();\n}\n",
+            "transition.layout": "center",
+            "transition.inputPlayback": "motion"
+          }
+        },
+        {
+          "type": "video",
+          "mediaId": "dad6b437-7f53-4cd4-8ec4-b34ec072909a",
+          "startTime": 4,
+          "duration": 4,
+          "name": "Moving A then B",
+          "id": "b0fb525b-d43a-459f-b7dc-0e4e9f7a90b9",
+          "trimStart": 4,
+          "trimEnd": 0,
+          "params": {}
+        }
+      ],
+      "muted": false,
+      "hidden": false
+    },
+    "overlay": [],
+    "audio": []
+  },
+  "trackOrder": [
+    {
+      "row": 0,
+      "id": "8398a09b-50f2-457f-94d3-c5de03570c14",
+      "type": "video",
+      "name": "主轨道"
+    }
+  ],
+  "mediaAssets": [
+    {
+      "id": "dad6b437-7f53-4cd4-8ec4-b34ec072909a",
+      "name": "moving-A-to-B.mp4",
+      "type": "video",
+      "duration": 8,
+      "width": 640,
+      "height": 360,
+      "hasAudio": true
+    }
+  ],
+  "missingMedia": []
+}

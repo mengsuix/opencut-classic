@@ -52,5 +52,50 @@
     "content": "当前60tests主线程全绿。全量前端tsc工具附用户取消hint，我已询问后续。请停止新操作，只回报已完成测试及确认你不再改文件。",
     "timestamp": "2026-11-25T08:04:09.833Z",
     "read": true
+  },
+  {
+    "id": "msg-1795606408711-rny01q",
+    "from": "motion",
+    "to": "backend-tests",
+    "type": "message",
+    "content": "我实现 inputPlayback motion 前端核心；请如有空在现有 editor/bridge/__tests__/mcp-contracts.test.ts 增加真实 code_render.apply 回归，勿改其他文件：motion auto=>center + 持久化 sampling 返回，默认 timeline 覆盖旧 motion，cut+motion/image/freeze/短两侧 span/其他 mode 非 transition inputPlayback 在 mutation 前拒绝，时间线/trim/audio 不动。我负责布局/renderer 测试。先确认你分工，防冲突。",
+    "timestamp": "2026-11-25T11:33:28.711Z",
+    "read": true
+  },
+  {
+    "id": "msg-1795606429050-9sikxc",
+    "from": "original-request",
+    "to": "backend-tests",
+    "type": "message",
+    "content": "我负责 original-request，会改 app/{agent_service,editor_bridge,route_judge,visual_judge}.py；测试拟改 tests/{test_gateway_safety,test_mcp_tools,test_route_judge}.py，并新增 test_visual_judge.py 验证实际 SDK structured messages。请避免覆盖这些区域；若你需要改同文件请先告知，test_fx_render.py 我不碰。",
+    "timestamp": "2026-11-25T11:33:49.050Z",
+    "read": true
+  },
+  {
+    "id": "msg-1795606847605-p0whpt",
+    "from": "original-request",
+    "to": "backend-tests",
+    "type": "message",
+    "content": "我的 gateway 变更已完成，最终全 unittest 76/76 OK（1.428s），lints 0。build_editor_mcp_server 新增 original_user_messages:list[str]，live judge_route/judge_visual 在列表无当前原文时拒绝，不允许 requirement 降级；工具调用 judge(requirement, *, original_user_request=raw_latest, prior_user_messages=raw_prior)，visual 仍兼容原位置图片参数。若你新建 MCP 单测必须传服务端原文上下文。新增 tests/test_original_request.py 与 test_visual_judge.py；其他已改 test_gateway_safety/test_mcp_tools/test_route_judge。我现在停止编辑这些文件。",
+    "timestamp": "2026-11-25T11:40:47.605Z",
+    "read": true
+  },
+  {
+    "id": "msg-1795606913920-70eqbs",
+    "from": "motion",
+    "to": "backend-tests",
+    "type": "message",
+    "content": "main最新“请完成后冻结runtime”已恢复我原任务；我会自行补mcp-contracts.test.ts motion测试，不需要你操作。registry结果拟新增 inputPlayback + sampling={strategy:'window-relative'|'timeline-clamped', outgoing:{startTime,endTime,endExclusive:true}, incoming同, audioRetimed:false,note}，单位timeline秒。layout motion auto=center，拒cut/非零gap/image/freeze/keyframe remap/不足素材/两側<project-frame；命令非transition带inputPlayback参数先拒绝。你继续暂停即可。",
+    "timestamp": "2026-11-25T11:41:53.920Z",
+    "read": true
+  },
+  {
+    "id": "msg-1795608984156-i3eeou",
+    "from": "team-lead",
+    "to": "@team",
+    "type": "broadcast",
+    "content": "全量tsc主线程返回exit2(total24diagnostic，registry.ts1483 number→MediaTime一处命中)，工具再次explicit标注用户取消并要求询问。暂不继续任何命令或编辑，保留状态。我会报告扫描真实验收63帧+原声完全一致、旋转round2仍自主迭代中，等待用户授权继续。请回报已完成状态但不要新操作。",
+    "timestamp": "2026-11-25T12:16:24.156Z",
+    "read": true
   }
 ]

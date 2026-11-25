@@ -71,4 +71,70 @@ describe("non-destructive code transition", () => {
 			expect(node.getInputTime({ index: 1, time })).toBe(time);
 		}
 	});
+
+	test("motion remaps both visible spans at quarter, middle and end", () => {
+		const node = transition();
+		node.params.inputPlayback = "motion";
+		for (const progress of [0.25, 0.5, 0.75, 0.999]) {
+			const time = 12233 + progress * 1000;
+			expect(node.getInputTime({ index: 0, time })).toBeCloseTo(
+				Math.min(12233 + progress * 500, 12732),
+			);
+			expect(node.getInputTime({ index: 1, time })).toBeCloseTo(
+				12733 + progress * 500,
+			);
+		}
+	});
+
+	test("motion advances each input monotonically without crossing the cut", () => {
+		const node = transition();
+		node.params.inputPlayback = "motion";
+		let previousA = 12233;
+		let previousB = 12733;
+		for (let time = 12234; time < 13233; time += 10) {
+			const a = node.getInputTime({ index: 0, time });
+			const b = node.getInputTime({ index: 1, time });
+			expect(a).toBeGreaterThanOrEqual(previousA);
+			expect(b).toBeGreaterThan(previousB);
+			expect(a).toBeLessThan(12733);
+			expect(b).toBeGreaterThanOrEqual(12733);
+			previousA = a;
+			previousB = b;
+		}
+	});
+
+	test("motion preserves ordinary sampling at endpoints, outside and other modes", () => {
+		const node = transition();
+		node.params.inputPlayback = "motion";
+		for (const time of [11000, 12233, 13233, 14000]) {
+			expect(node.getInputTime({ index: 0, time })).toBe(time);
+			expect(node.getInputTime({ index: 1, time })).toBe(time);
+		}
+		node.params.mode = "effect";
+		expect(node.getInputTime({ index: 0, time: 13000 })).toBe(13000);
+	});
+
+	test("only custom transitions read the persisted input playback", () => {
+		const params = {
+			"transition.type": "custom",
+			"transition.inputPlayback": "motion",
+		};
+		expect(buildTransitionFromParams({ params }).inputPlayback).toBe("motion");
+		expect(buildTransitionFromParams({ params: {} }).inputPlayback).toBeUndefined();
+		expect(
+			buildTransitionFromParams({
+				params: { ...params, "transition.inputPlayback": "" },
+			}).inputPlayback,
+		).toBeUndefined();
+		expect(
+			buildTransitionFromParams({
+				params: { ...params, "transition.inputPlayback": "timeline" },
+			}).inputPlayback,
+		).toBe("timeline");
+		expect(
+			buildTransitionFromParams({
+				params: { ...params, "transition.type": "fade" },
+			}).inputPlayback,
+		).toBeUndefined();
+	});
 });
