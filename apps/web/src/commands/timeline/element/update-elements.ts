@@ -7,6 +7,7 @@ import { applyElementUpdate } from "@/timeline/update-pipeline";
 
 export class UpdateElementsCommand extends Command {
 	private savedState: SceneTracks | null = null;
+	private readonly preserveStartTime: boolean;
 	private readonly updates: Array<{
 		trackId: string;
 		elementId: string;
@@ -15,15 +16,18 @@ export class UpdateElementsCommand extends Command {
 
 	constructor({
 		updates,
+		preserveStartTime = false,
 	}: {
 		updates: Array<{
 			trackId: string;
 			elementId: string;
 			patch: Partial<TimelineElement>;
 		}>;
+		preserveStartTime?: boolean;
 	}) {
 		super();
 		this.updates = updates;
+		this.preserveStartTime = preserveStartTime;
 		this.affectedElementRefs = updates.map(({ trackId, elementId }) => ({
 			trackId,
 			elementId,
@@ -57,7 +61,7 @@ export class UpdateElementsCommand extends Command {
 				context: {
 					tracks: updatedTracks,
 					trackId: updateEntry.trackId,
-					deferMainStartNormalization: this.updates.length > 1,
+					deferMainStartNormalization: this.preserveStartTime || this.updates.length > 1,
 				},
 			});
 
@@ -85,7 +89,7 @@ export class UpdateElementsCommand extends Command {
 
 		const firstMainElement = updatedTracks.main.elements
 			.slice().sort((a, b) => a.startTime - b.startTime || a.id.localeCompare(b.id))[0];
-		if (firstMainElement && mainStartUpdates.has(firstMainElement.id)) {
+		if (!this.preserveStartTime && firstMainElement && mainStartUpdates.has(firstMainElement.id)) {
 			updatedTracks = updateElementInSceneTracks({
 				tracks: updatedTracks,
 				trackId: updatedTracks.main.id,

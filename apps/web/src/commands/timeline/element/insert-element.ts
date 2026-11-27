@@ -31,6 +31,7 @@ type InsertElementPlacement =
 export interface InsertElementParams {
 	element: CreateTimelineElement;
 	placement: InsertElementPlacement;
+	preserveStartTime?: boolean;
 }
 
 export class InsertElementCommand extends Command {
@@ -38,16 +39,18 @@ export class InsertElementCommand extends Command {
 	private savedState: SceneTracks | null = null;
 	private targetTrackId: string | null = null;
 
-	constructor({ element, placement }: InsertElementParams) {
+	constructor({ element, placement, preserveStartTime = false }: InsertElementParams) {
 		super();
 		this.elementId = generateUUID();
 		this.element = element;
 		this.placement = placement;
+		this.preserveStartTime = preserveStartTime;
 		this.historyDetail = describeElementTarget(element);
 	}
 
 	private element: CreateTimelineElement;
 	private placement: InsertElementPlacement;
+	private readonly preserveStartTime: boolean;
 
 	execute(): CommandResult | undefined {
 		const editor = EditorCore.getInstance();
@@ -243,6 +246,7 @@ export class InsertElementCommand extends Command {
 
 		const placementResult = resolveTrackPlacement({
 			tracks,
+			preserveStartTime: this.preserveStartTime,
 			...(placement.mode === "auto" && placement.trackType
 				? { trackType: placement.trackType }
 				: { elementType: element.type }),

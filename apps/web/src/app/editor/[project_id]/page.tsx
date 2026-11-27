@@ -47,7 +47,9 @@ export default function Editor() {
 
 	// References belong to the project context — cover both route changes and project.open.
 	useEffect(() => {
-		useAiChatStore.getState().clearReferences({ resetNumbering: true });
+		const chat = useAiChatStore.getState();
+		chat.closePanel();
+		chat.clearReferences({ resetNumbering: true });
 		const marks = useUserMarksStore.getState();
 		marks.setRegionMarking(false);
 		marks.setRangeMarking(false);

@@ -11,6 +11,8 @@ interface BridgeRequest {
 	id: string;
 	command: string;
 	args?: Record<string, unknown>;
+	projectId?: string;
+	projectRevision?: number;
 }
 
 /**
@@ -45,6 +47,23 @@ function createBridgeConnection({
 	let socket: WebSocket | null = null;
 	let closed = false;
 	let reconnectTimer: number | null = null;
+	let lastHello = "";
+	const editor = EditorCore.getInstance();
+	const sendHello = () => {
+		if (closed || socket?.readyState !== WebSocket.OPEN) return;
+		const project = editor.project.getActiveOrNull();
+		const hello = JSON.stringify({
+			type: "hello", role: "editor", clientId: getClientId(), visible: isPageVisible(),
+			projectId: project?.metadata.id ?? null,
+			projectName: project?.metadata.name ?? null,
+			projectRevision: editor.project.getRevision(),
+			ready: editor.project.getIsReady(),
+		});
+		if (hello === lastHello) return;
+		socket.send(hello);
+		lastHello = hello;
+	};
+	const unsubscribeProject = editor.project.subscribe(sendHello);
 
 	const scheduleReconnect = () => {
 		if (closed || reconnectTimer !== null) return;
@@ -54,52 +73,63 @@ function createBridgeConnection({
 		}, RECONNECT_DELAY_MS);
 	};
 
-	const handleRequest = async (request: BridgeRequest) => {
+	const handleRequest = async (request: BridgeRequest, requestSocket: WebSocket) => {
+		const editor = EditorCore.getInstance();
+		const projectId = request.projectId ?? editor.project.getActiveOrNull()?.metadata.id;
+		const revision = request.projectRevision ?? editor.project.getRevision();
 		const respond = (payload: Record<string, unknown>) => {
-			if (socket?.readyState === WebSocket.OPEN) {
-				socket.send(JSON.stringify(payload));
+			if (requestSocket.readyState === WebSocket.OPEN) {
+				requestSocket.send(JSON.stringify(payload));
+			}
+		};
+		const checkContext = () => {
+			if (closed || socket !== requestSocket || requestSocket.readyState !== WebSocket.OPEN) {
+				throw new Error("EDITOR_CONNECTION_CHANGED: request belongs to an old connection");
+			}
+			if (request.command === "commands.list") return;
+			if (!editor.project.getIsReady()) {
+				throw new Error("EDITOR_LOADING: wait for project loading to finish; do not recreate elements");
+			}
+			if (!projectId || editor.project.getActiveOrNull()?.metadata.id !== projectId || editor.project.getRevision() !== revision) {
+				throw new Error("EDITOR_CONTEXT_CHANGED: refresh editor state before editing");
+			}
+			if (!yieldWhenHidden && request.command === "project.open" && request.args?.projectId !== projectId) {
+				throw new Error("EDITOR_PROJECT_MISMATCH: open a new AI session in the target project");
 			}
 		};
 
 		try {
 			const definition = BRIDGE_COMMANDS[request.command];
 			if (!definition) {
-				throw new Error(
-					`Unknown command: ${request.command}. Use commands.list to discover available commands.`,
-				);
+				throw new Error(`Unknown command: ${request.command}. Use commands.list to discover available commands.`);
 			}
-			const editor = EditorCore.getInstance();
-			// Attribute any commands pushed during this run to the agent in the
-			// undo history. Best-effort: concurrent bridge requests may overwrite
-			// each other's meta (MCP clients typically call tools sequentially).
-			editor.command.currentMeta = { source: "agent", label: request.command };
-			// Agent 按绝对时间操作：执行期间禁用波纹编辑，避免删除/裁剪后
-			// 同轨道后续元素被自动前移（UI 开关 rippleEditingEnabled 默认开启，
-			// 不隔离的话 agent 的每次删除都会意外移动无关元素）。
-			const rippleWasEnabled = editor.command.isRippleEnabled;
-			editor.command.isRippleEnabled = false;
-			try {
-				const result = await definition.run({
-					editor,
-					args: request.args ?? {},
-				});
-				respond({
-					type: "response",
-					id: request.id,
-					ok: true,
-					result: result ?? null,
-				});
-			} finally {
-				editor.command.isRippleEnabled = rippleWasEnabled;
-				editor.command.currentMeta = null;
+			checkContext();
+			const execute = async () => {
+				checkContext();
+				const previousMeta = editor.command.currentMeta;
+				const rippleWasEnabled = editor.command.isRippleEnabled;
+				editor.command.currentMeta = { source: "agent", label: request.command };
+				editor.command.isRippleEnabled = false;
+				try {
+					return await definition.run({ editor, args: request.args ?? {} });
+				} finally {
+					editor.command.isRippleEnabled = rippleWasEnabled;
+					editor.command.currentMeta = previousMeta;
+				}
+			};
+			let result: unknown;
+			if (request.command === "project.open") {
+				const id = request.args?.projectId;
+				if (typeof id !== "string" || !id) throw new Error("Missing or invalid projectId");
+				await editor.project.loadProject({ id, beforeLoad: checkContext });
+				const project = editor.project.getActive();
+				result = { projectId: project.metadata.id, projectName: project.metadata.name };
+			} else {
+				result = await editor.project.runExclusiveProjectOperation(execute);
 			}
+			respond({ type: "response", id: request.id, ok: true, result: result ?? null });
 		} catch (error) {
-			respond({
-				type: "response",
-				id: request.id,
-				ok: false,
-				error: error instanceof Error ? error.message : String(error),
-			});
+			respond({ type: "response", id: request.id, ok: false, error: error instanceof Error ? error.message : String(error) });
 		}
 	};
 
@@ -115,44 +145,35 @@ function createBridgeConnection({
 			return;
 		}
 
-		socket.onopen = () => {
-			const editor = EditorCore.getInstance();
-			const project = editor.project.getActiveOrNull();
-			const clientId = getClientId();
-			socket?.send(
-				JSON.stringify({
-					type: "hello",
-					role: "editor",
-					clientId,
-					visible: isPageVisible(),
-					projectId: project?.metadata.id ?? null,
-					projectName: project?.metadata.name ?? null,
-				}),
-			);
-			console.info(`[command-bridge] Connected to agent bridge (${clientId})`);
+		const connectedSocket = socket;
+		connectedSocket.onopen = () => {
+			if (closed || socket !== connectedSocket) return;
+			sendHello();
+			console.info(`[command-bridge] Connected to agent bridge (${getClientId()})`);
 		};
 
-		socket.onmessage = (event) => {
+		connectedSocket.onmessage = (event) => {
+			if (closed || socket !== connectedSocket) return;
 			let message: BridgeRequest;
 			try {
 				message = JSON.parse(String(event.data));
 			} catch {
 				return;
 			}
-			if (message.type !== "request") return;
-			void handleRequest(message);
+			if (message?.type !== "request") return;
+			void handleRequest(message, connectedSocket);
 		};
 
-		socket.onclose = () => {
+		connectedSocket.onclose = (event) => {
+			if (socket !== connectedSocket) return;
 			socket = null;
-			// 后台标签页让位，不抢连接位（重新可见时会立刻重连）。
+			lastHello = "";
+			if (event.code === 1013 || event.code === 4403) return;
 			if (yieldWhenHidden && !isPageVisible()) return;
 			scheduleReconnect();
 		};
 
-		socket.onerror = () => {
-			socket?.close();
-		};
+		connectedSocket.onerror = () => connectedSocket.close();
 	};
 
 	const handleVisibilityChange = () => {
@@ -182,6 +203,7 @@ function createBridgeConnection({
 
 	return () => {
 		closed = true;
+		unsubscribeProject();
 		if (reconnectTimer !== null) {
 			window.clearTimeout(reconnectTimer);
 		}

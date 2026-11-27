@@ -85,11 +85,10 @@ function ProjectDropdown() {
 
 		try {
 			await editor.project.prepareExit();
-			editor.project.closeProject();
 		} catch (error) {
 			console.error("Failed to prepare project exit:", error);
 		} finally {
-			editor.project.closeProject();
+			await editor.project.closeProject();
 			router.push("/projects");
 		}
 	};

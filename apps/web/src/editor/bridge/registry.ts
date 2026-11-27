@@ -92,7 +92,10 @@ import { transcriptionService } from "@/services/transcription/service";
 import { buildCaptionChunks } from "@/transcription/caption";
 import { DEFAULT_TRANSCRIPTION_SAMPLE_RATE } from "@/transcription/audio";
 import { insertCaptionChunksAsTextTrack } from "@/subtitles/insert";
+import { planSubtitlePages } from "@/subtitles/plan";
 import type { SubtitleCue } from "@/subtitles/types";
+import { getTextMeasurementContext } from "@/text/measure-element";
+import { resolveTextLayout, type TextLayoutParams } from "@/text/primitives";
 import type {
 	TranscriptionLanguage,
 	TranscriptionModelId,
@@ -1237,8 +1240,12 @@ function insertAndSelect(
 	editor: EditorCore,
 	element: CreateTimelineElement,
 	placement: InsertElementParams["placement"],
-): { selected: BridgeElementRef[] } {
-	const targetTrackId = editor.timeline.insertElement({ element, placement });
+	preserveStartTime = false,
+) {
+	if (preserveStartTime && (!Number.isFinite(element.startTime) || element.startTime < 0)) {
+		throw new Error("Explicit startTime must be finite and non-negative");
+	}
+	const targetTrackId = editor.timeline.insertElement({ element, placement, preserveStartTime });
 	if (targetTrackId == null) {
 		// 核心命令层对多种非法插入（类型与轨道不兼容、缺少 mediaId 等）
 		// 只 console.error 并静默返回，bridge 层必须转成可见错误，
@@ -1250,7 +1257,18 @@ function insertAndSelect(
 		);
 	}
 	const selected = editor.selection.getSelectedElements() as BridgeElementRef[];
-	return { selected };
+	return { selected, elements: getElementTimes(editor, selected) };
+}
+
+function getElementTimes(editor: EditorCore, refs: BridgeElementRef[]) {
+	return refs.map(({ trackId, elementId }) => {
+		const element = findElement(editor, trackId, elementId);
+		return {
+			trackId, elementId,
+			startTime: toSeconds(element.startTime),
+			duration: toSeconds(element.duration),
+		};
+	});
 }
 
 // Animated/scripted HTML is re-rasterized at full document cost on every
@@ -1745,7 +1763,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"timeline.add_text": {
 		description:
-			"Add a text element with sensible defaults. Returns the inserted element ref. Text style params include stroke.enabled/stroke.color/stroke.width, shadow.enabled/shadow.color/shadow.blur/shadow.offsetX/shadow.offsetY, gradient.enabled/gradient.color/gradient.angle, and entrance animation animIn.type (none|fade|pop|typewriter) + animIn.duration (seconds).",
+			"Add a text element with sensible defaults. Returns the inserted element ref. For paged typewriter subtitles, call subtitles.plan first and use its ready pages with the same position/style; ordinary titles do not need planning. Text style params include stroke.enabled/stroke.color/stroke.width, shadow.enabled/shadow.color/shadow.blur/shadow.offsetX/shadow.offsetY, gradient.enabled/gradient.color/gradient.angle, and entrance animation animIn.type (none|fade|pop|typewriter) + animIn.duration (seconds).",
 		args: {
 			content: "string",
 			startTime: "seconds?",
@@ -1813,7 +1831,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			const placement: InsertElementParams["placement"] = requestedTrackId
 				? { mode: "explicit", trackId: requestedTrackId }
 				: { mode: "auto", trackType: "text" };
-			return insertAndSelect(editor, element, placement);
+			return insertAndSelect(editor, element, placement, args.startTime != null);
 		},
 	},
 
@@ -1938,7 +1956,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				elementType: element.type,
 				placement: rawPlacement,
 			});
-			return insertAndSelect(editor, element, placement);
+			return insertAndSelect(editor, element, placement, raw.startTime != null);
 		},
 	},
 
@@ -2314,6 +2332,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			}
 			editor.timeline.updateElements({
 				updates: updates as never,
+				preserveStartTime: updates.some((update) => "startTime" in update.patch),
 				...(typeof args.pushHistory === "boolean"
 					? { pushHistory: args.pushHistory }
 					: {}),
@@ -2335,6 +2354,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			);
 			return {
 				updated: updates.length,
+				elements: getElementTimes(editor, updates),
 				...(keyframeImpact.length > 0 ? { keyframeImpact } : {}),
 				...(touchedMissing.length > 0
 					? { warning: MISSING_MEDIA_WARNING, missingMedia: touchedMissing }
@@ -2567,7 +2587,12 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 					? { createTracks: args.createTracks as never }
 					: {}),
 			});
-			return { moved: rawMoves.length };
+			return {
+				moved: rawMoves.length,
+				elements: getElementTimes(editor, rawMoves.map((move) => ({
+					trackId: String(move.targetTrackId), elementId: String(move.elementId),
+				}))),
+			};
 		},
 	},
 
@@ -2730,6 +2755,65 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				toTime: toTicks(requireNumber(args.toTime, "toTime")),
 			});
 			return { moved: true };
+		},
+	},
+
+	"subtitles.plan": {
+		description:
+			"Read-only: plan single-line typewriter subtitles that replace each other at the same position. Measure with the editor font, split at punctuation/word boundaries before grapheme boundaries, and preserve all original text. charsPerSecond counts characters including punctuation/spaces; holdDuration is the minimum fully visible time per page. Return ready pages (content/startTime/duration/params) for timeline.add_text or timeline.update_elements; merge your chosen color/position into params and disable unrelated animations. On width/time conflict return no pages; do not shrink fonts, speed up typing or extend the video without approval. Does not insert subtitles, generate speech or change ordinary text titles.",
+		args: {
+			content: "string (single-line original text, at most 10000 characters)",
+			startTime: "seconds (non-negative)",
+			duration: "seconds (positive available window)",
+			maxWidth: "positive canvas pixels at text scale 1 (not greater than canvas width)",
+			fontSize: "positive app units, NOT pixels (px = fontSize * canvasHeight / 90)",
+			fontFamily: "string (use the existing subtitle font)",
+			fontWeight: "'normal' | 'bold'? (default normal)",
+			fontStyle: "'normal' | 'italic'? (default normal)",
+			letterSpacing: "pixels? (default editor text spacing)",
+			charsPerSecond: "positive target typewriter speed (choose to match existing subtitles)",
+			holdDuration: "positive minimum full-text hold in seconds",
+		},
+		run: async ({ editor, args }) => {
+			const content = requireString(args.content, "content");
+			const fontWeight = args.fontWeight ?? "normal";
+			const fontStyle = args.fontStyle ?? "normal";
+			if (fontWeight !== "normal" && fontWeight !== "bold") {
+				throw new Error("fontWeight must be normal or bold");
+			}
+			if (fontStyle !== "normal" && fontStyle !== "italic") {
+				throw new Error("fontStyle must be normal or italic");
+			}
+			const style: Omit<TextLayoutParams, "content"> = {
+				fontSize: requireNumber(args.fontSize, "fontSize"),
+				fontFamily: requireString(args.fontFamily, "fontFamily"),
+				fontWeight,
+				fontStyle,
+				textAlign: "center",
+				letterSpacing: args.letterSpacing === undefined
+					? DEFAULTS.text.letterSpacing
+					: requireNumber(args.letterSpacing, "letterSpacing"),
+			};
+			const canvasSize = editor.project.getActive().settings.canvasSize;
+			const maxWidth = requireNumber(args.maxWidth, "maxWidth");
+			if (maxWidth > canvasSize.width) {
+				throw new Error("maxWidth must not exceed the canvas width");
+			}
+			const { fontString } = resolveTextLayout({ text: { ...style, content }, canvasHeight: canvasSize.height });
+			if (!document.fonts.check(fontString, content)) {
+				throw new Error("Subtitle font is not ready; load the chosen font before planning");
+			}
+			return planSubtitlePages({
+				content,
+				startTime: requireNumber(args.startTime, "startTime"),
+				duration: requireNumber(args.duration, "duration"),
+				maxWidth,
+				charsPerSecond: requireNumber(args.charsPerSecond, "charsPerSecond"),
+				holdDuration: requireNumber(args.holdDuration, "holdDuration"),
+				style,
+				canvasHeight: canvasSize.height,
+				ctx: getTextMeasurementContext(),
+			});
 		},
 	},
 
@@ -3195,7 +3279,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"project.open": {
 		description:
-			"Open another saved project in this editor page by id. The bridge session stays connected. Use project.list to discover ids.",
+			"Open a saved project by id. Opening the already loaded project is a no-op, not a reload/recovery operation. Cloud AI sessions are bound to one project: open a new AI session in the target editor to switch projects. Local MCP can open another project; use project.list to discover ids.",
 		args: { projectId: "string" },
 		run: async ({ editor, args }) => {
 			await editor.project.loadProject({

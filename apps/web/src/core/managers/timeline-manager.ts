@@ -95,8 +95,8 @@ export class TimelineManager {
 		this.editor.command.execute({ command });
 	}
 
-	insertElement({ element, placement }: InsertElementParams): string | null {
-		const command = new InsertElementCommand({ element, placement });
+	insertElement({ element, placement, preserveStartTime }: InsertElementParams): string | null {
+		const command = new InsertElementCommand({ element, placement, preserveStartTime });
 		this.editor.command.execute({ command });
 		return command.getTrackId();
 	}
@@ -372,6 +372,7 @@ export class TimelineManager {
 	updateElements({
 		updates,
 		pushHistory = true,
+		preserveStartTime = false,
 	}: {
 		updates: Array<{
 			trackId: string;
@@ -379,6 +380,7 @@ export class TimelineManager {
 			patch: Partial<TimelineElement>;
 		}>;
 		pushHistory?: boolean;
+		preserveStartTime?: boolean;
 	}): void {
 		if (updates.length === 0) {
 			return;
@@ -391,6 +393,7 @@ export class TimelineManager {
 
 		const command = new UpdateElementsCommand({
 			updates: expandedUpdates,
+			preserveStartTime,
 		});
 		if (pushHistory) {
 			this.editor.command.execute({ command });

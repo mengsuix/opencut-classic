@@ -84,6 +84,7 @@ interface AiChatState {
 	references: AiChatReference[];
 
 	togglePanel: ({ projectId }: { projectId: string }) => void;
+	closePanel: () => void;
 	setInput: ({ value }: { value: string }) => void;
 	addReference: ({ reference }: { reference: AiChatReferenceInput }) => void;
 	removeReference: ({ refId }: { refId: string }) => void;
@@ -96,6 +97,7 @@ interface AiChatState {
 let abortController: AbortController | null = null;
 let abortedByUser = false;
 let bridgeCleanup: (() => void) | null = null;
+let sessionGeneration = 0;
 
 function nowSeconds(): number {
 	return Date.now() / 1000;
@@ -241,6 +243,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 	/** 消费 SSE 流；返回本轮是否收到过 result / error 事件 */
 	const consumeSSEStream = async (
 		reader: ReadableStreamDefaultReader<Uint8Array>,
+		generation: number,
 	): Promise<{ sawResult: boolean; sawError: boolean }> => {
 		const decoder = new TextDecoder();
 		let buffer = "";
@@ -250,6 +253,10 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 
 		while (true) {
 			const { done, value } = await reader.read();
+			if (generation !== sessionGeneration) {
+				await reader.cancel();
+				return { sawResult, sawError };
+			}
 			if (done) break;
 			buffer += decoder.decode(value, { stream: true });
 			const lines = buffer.split("\n");
@@ -279,12 +286,12 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 		return { sawResult, sawError };
 	};
 
-	const connectEditorBridge = async ({ sessionId }: { sessionId: string }) => {
-		bridgeCleanup?.();
-		bridgeCleanup = null;
+	const connectEditorBridge = async ({ sessionId, generation }: { sessionId: string; generation: number }) => {
 		try {
 			const url = await getEditorWsUrl({ sessionId });
+			if (generation !== sessionGeneration || !get().isOpen) return;
 			const { startCloudEditorBridge } = await import("../bridge/client");
+			if (generation !== sessionGeneration || !get().isOpen) return;
 			bridgeCleanup = startCloudEditorBridge({ url });
 		} catch (error) {
 			console.warn("[ai-chat] 编辑器桥连接失败:", error);
@@ -298,6 +305,9 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 		projectId: string;
 		forceNew: boolean;
 	}) => {
+		const generation = ++sessionGeneration;
+		bridgeCleanup?.();
+		bridgeCleanup = null;
 		set({
 			loading: true,
 			messages: [],
@@ -308,6 +318,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 		});
 		try {
 			const session = await openAgentSession({ projectId, forceNew });
+			if (generation !== sessionGeneration || !get().isOpen) return;
 			retainReferenceNumbering(
 				session.history
 					.filter((message) => message.role === "user")
@@ -321,15 +332,16 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 					timestamp: msg.created_at,
 				})),
 			});
-			await connectEditorBridge({ sessionId: session.sessionId });
+			await connectEditorBridge({ sessionId: session.sessionId, generation });
 		} catch (error) {
+			if (generation !== sessionGeneration || !get().isOpen) return;
 			pushMessage({
 				role: "system",
 				content: `连接 AI 服务失败: ${error instanceof Error ? error.message : String(error)}`,
 				timestamp: nowSeconds(),
 			});
 		} finally {
-			set({ loading: false });
+			if (generation === sessionGeneration) set({ loading: false });
 		}
 	};
 
@@ -345,18 +357,21 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 		sendStartedAt: null,
 		references: [],
 
+		closePanel: () => {
+			sessionGeneration++;
+			abortController?.abort();
+			abortController = null;
+			bridgeCleanup?.();
+			bridgeCleanup = null;
+			set({
+				isOpen: false, sessionId: null, loading: false, sending: false,
+				streamingText: "", toolStatus: "", references: [], sendStartedAt: null,
+			});
+		},
+
 		togglePanel: ({ projectId }) => {
 			if (get().isOpen) {
-				abortController?.abort();
-				abortController = null;
-				bridgeCleanup?.();
-				bridgeCleanup = null;
-				set({
-					isOpen: false,
-					streamingText: "",
-					toolStatus: "",
-					references: [],
-				});
+				get().closePanel();
 				return;
 			}
 			set({ isOpen: true });
@@ -423,6 +438,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 			const { input, sending, sessionId, references } = get();
 			const message = input.trim();
 			if (!message || sending || !sessionId) return;
+			const generation = sessionGeneration;
 
 			const fullMessage = references.length
 				? `${buildReferencesBlock(references)}\n\n用户指令：\n${message}`
@@ -456,11 +472,12 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 				});
 				const reader = res.body?.getReader();
 				if (reader) {
-					const streamState = await consumeSSEStream(reader);
+					const streamState = await consumeSSEStream(reader, generation);
 					sawResult = streamState.sawResult;
 					sawError = streamState.sawError;
 				}
 			} catch (error) {
+				if (generation !== sessionGeneration) return;
 				failed = true;
 				if (error instanceof DOMException && error.name === "AbortError") {
 					if (abortedByUser) commitStreamingText("\n\n_(已停止)_");
@@ -473,6 +490,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 					});
 				}
 			} finally {
+				if (generation !== sessionGeneration) return;
 				// 流已结束但没收到 result 也没收到 error：连接中断/被截断，明确告知用户，避免"静默结束"
 				if (!sawResult && !sawError && !failed && !abortedByUser) {
 					pushMessage({

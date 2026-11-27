@@ -36,14 +36,16 @@ export function EditorProvider({ projectId, children }: EditorProviderProps) {
 
 	useEffect(() => {
 		let cancelled = false;
+		const controller = new AbortController();
 		const editor = EditorCore.getInstance();
 
 		const loadProject = async () => {
 			try {
 				setIsLoading(true);
 				await initializeGpuRenderer();
+				if (cancelled) return;
 				editor.renderer.setDegraded(!isGpuAvailable());
-				await editor.project.loadProject({ id: projectId });
+				await editor.project.loadProject({ id: projectId, signal: controller.signal });
 
 				if (cancelled) return;
 
@@ -87,6 +89,7 @@ export function EditorProvider({ projectId, children }: EditorProviderProps) {
 
 		return () => {
 			cancelled = true;
+			controller.abort();
 		};
 	}, [projectId, router]);
 

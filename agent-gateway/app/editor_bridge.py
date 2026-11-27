@@ -48,6 +48,7 @@ COMMAND_TIMEOUTS: dict[str, float] = {
 _editor_sockets: dict[str, WebSocket] = {}
 # session_id -> hello 信息（projectId / projectName）
 _editor_info: dict[str, dict] = {}
+_editor_locks: dict[str, asyncio.Lock] = {}
 # request_id -> (future, timer, 下发请求的那条编辑器 WS)
 _pending: dict[str, tuple[asyncio.Future, asyncio.TimerHandle, WebSocket]] = {}
 _request_seq = 0
@@ -66,25 +67,42 @@ async def call_editor(
         raise EditorNotConnectedError(
             "编辑器页面未连接。请在浏览器中打开该项目的编辑器，并打开 AI 面板。"
         )
-    global _request_seq
-    _request_seq += 1
-    request_id = f"req-{_request_seq}"
-    loop = asyncio.get_running_loop()
-    fut: asyncio.Future = loop.create_future()
+    info = dict(_editor_info.get(session_id) or {})
+    if not info.get("ready"):
+        raise RuntimeError("EDITOR_LOADING: 编辑器尚未就绪，请等待加载完成，不要重复插入元素")
+    if command == "project.open" and (args or {}).get("projectId") != info.get("projectId"):
+        raise RuntimeError("请在目标工程中打开新的 AI 会话，当前会话不能切换到其他工程")
+    lock = _editor_locks.setdefault(session_id, asyncio.Lock())
+    async with lock:
+        current_info = _editor_info.get(session_id) or {}
+        if _editor_sockets.get(session_id) is not ws or any(
+            current_info.get(key) != info.get(key) for key in ("projectId", "projectRevision", "ready")
+        ):
+            raise EditorNotConnectedError("EDITOR_CONTEXT_CHANGED: 编辑器连接或工程已变化，请刷新状态")
+        global _request_seq
+        _request_seq += 1
+        request_id = f"req-{_request_seq}"
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future = loop.create_future()
 
-    def on_timeout() -> None:
-        entry = _pending.pop(request_id, None)
-        if entry and not entry[0].done():
-            entry[0].set_exception(TimeoutError(f"编辑器命令超时: {command}"))
+        def on_timeout() -> None:
+            entry = _pending.pop(request_id, None)
+            if entry and not entry[0].done():
+                entry[0].set_exception(TimeoutError(f"编辑器命令超时: {command}"))
 
-    timer = loop.call_later(
-        timeout or COMMAND_TIMEOUTS.get(command, DEFAULT_TIMEOUT_SECONDS), on_timeout
-    )
-    _pending[request_id] = (fut, timer, ws)
-    await ws.send_json(
-        {"type": "request", "id": request_id, "command": command, "args": args or {}}
-    )
-    return await fut
+        timer = loop.call_later(
+            timeout or COMMAND_TIMEOUTS.get(command, DEFAULT_TIMEOUT_SECONDS), on_timeout
+        )
+        _pending[request_id] = (fut, timer, ws)
+        try:
+            await ws.send_json({
+                "type": "request", "id": request_id, "command": command, "args": args or {},
+                "projectId": info["projectId"], "projectRevision": info["projectRevision"],
+            })
+            return await fut
+        finally:
+            timer.cancel()
+            _pending.pop(request_id, None)
 
 
 def _text(value) -> dict:
@@ -178,7 +196,7 @@ def _state_digest(state) -> dict | None:
 
 def _classify_command(command: str, args: dict) -> str:
     verb = command.split(".", 1)[-1]
-    if command == "html.preview" or verb.startswith(("list", "get", "read", "describe")) or verb == "status":
+    if command in ("html.preview", "subtitles.plan") or verb.startswith(("list", "get", "read", "describe")) or verb == "status":
         return "read"
     if command == "fx.place":
         return "added" if args.get("mode") == "overlay" else "modified"
@@ -941,6 +959,9 @@ def build_editor_mcp_server(
         "画布合成图；活 HTML 离屏预览用 preview_html；固定素材用 add_media 的 frames/image。参考图先用 "
         "read_media/get_preview_frame 读取——它们的 JSON 结果里有 imageHandle 字段；效果图"
         "句柄传 imageHandles（1~4 个），任务涉及源图时其句柄传 referenceHandles（0~4 个）。"
+        "多段剪辑首次终审传 overviewTimestamps 覆盖全部需验收段落，服务端自动补入完整联系表；"
+        "此时 imageHandles 只传 0~3 个细节图，不要把两批互不完整的证据分别当作整片终审。"
+        "静态帧不能验证实际速率、同步播放或全程硬切，这些应另外核对时间线数据。"
         "参考图句柄一经在此使用即固定、永不淘汰，同一张参考图可锚定多轮迭代。"
         "requirement 只写技术事实、图片说明与检查关注点，不能新增、放宽或改写用户目标；"
         "原始需求与仍适用的历史纠正由 gateway 独立提供，缺少真实用户原文时拒绝评审。"
@@ -957,7 +978,14 @@ def build_editor_mcp_server(
                 "imageHandles": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "1~4 个被评效果图的句柄（img-N），如来自 add_media 预览或 get_preview_frame",
+                    "description": "1~4 个效果图句柄；提供 overviewTimestamps 时为 0~3 个补充细节图",
+                },
+                "overviewTimestamps": {
+                    "type": "array",
+                    "items": {"type": "number"},
+                    "minItems": 1,
+                    "maxItems": MAX_SEQUENCE_FRAMES,
+                    "description": "多段剪辑终审：每个需验收段落的代表时刻（秒，按时间排列）。服务端自动抓取完整联系表作为效果图1，与细节图一起送评，避免两批证据交替缺段；不能与 sideBySide 同用。静态帧不能证明慢放倍率或同步播放。",
                 },
                 "referenceHandles": {
                     "type": "array",
@@ -979,6 +1007,17 @@ def build_editor_mcp_server(
         originals = list(original_user_messages or [])
         if not originals or not originals[-1].strip():
             return _error("缺少本轮真实用户原文，无法验收；请发送用户消息后重试")
+        overview_stamps = args.get("overviewTimestamps")
+        if overview_stamps is not None:
+            if (
+                not isinstance(overview_stamps, list)
+                or not 1 <= len(overview_stamps) <= MAX_SEQUENCE_FRAMES
+                or not all(isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= t < float("inf") for t in overview_stamps)
+                or overview_stamps != sorted(overview_stamps)
+            ):
+                return _error("overviewTimestamps 必须是按时间排列的 1~24 个非负有限秒数")
+            if args.get("sideBySide"):
+                return _error("完整联系表不能与 sideBySide 同用")
 
         def _resolve_handles(key: str, lo: int, hi: int) -> list[tuple[bytes, str]] | dict:
             handles = args.get(key)
@@ -1005,7 +1044,7 @@ def build_editor_mcp_server(
                     return _error(f"图片句柄 {handle} 数据损坏")
             return images
 
-        result_images = _resolve_handles("imageHandles", 1, 4)
+        result_images = _resolve_handles("imageHandles", 0 if overview_stamps else 1, 3 if overview_stamps else 4)
         if isinstance(result_images, dict):
             return result_images
         reference_images = _resolve_handles("referenceHandles", 0, 4)
@@ -1016,6 +1055,24 @@ def build_editor_mcp_server(
         side_by_side = bool(args.get("sideBySide"))
         if side_by_side and (len(result_images) != 1 or len(reference_images) != 1):
             return _error("sideBySide 需要恰好 1 个 imageHandles + 1 个 referenceHandles")
+
+        if overview_stamps:
+            try:
+                overview = await call_editor(session_id, "preview.capture_sequence", {
+                    "timestamps": overview_stamps, "cellWidth": 640,
+                })
+                data_url = overview["dataUrl"]
+                header, b64_data = data_url.split(",", 1)
+                mime = header[5:].split(";", 1)[0]
+                if mime not in ("image/png", "image/jpeg", "image/webp"):
+                    raise ValueError("Unexpected overview image format")
+                result_images.insert(0, (base64.b64decode(b64_data, validate=True), mime))
+                requirement = (
+                    f"效果图1是服务端刚抓取的时间线联系表，采样时刻（秒）：{overview_stamps}；"
+                    f"后续效果图为补充细节。\n{requirement}"
+                )
+            except Exception as e:
+                return _error(f"完整联系表取证失败: {e}")
 
         try:
             passed, verdict = await visual_judge.judge(
@@ -1059,10 +1116,10 @@ async def editor_websocket_endpoint(websocket: WebSocket) -> None:
         await websocket.close(code=4401, reason="Unauthorized")
         return
 
-    owner = await db.fetchval(
-        "SELECT user_id FROM agent_sessions WHERE session_id = $1", session_id
+    session = await db.fetchrow(
+        "SELECT user_id, project_id FROM agent_sessions WHERE session_id = $1", session_id
     )
-    if owner is None or owner != user_id:
+    if session is None or session["user_id"] != user_id:
         await websocket.close(code=4403, reason="Forbidden")
         return
 
@@ -1076,6 +1133,7 @@ async def editor_websocket_endpoint(websocket: WebSocket) -> None:
 
     await websocket.accept()
     _editor_sockets[session_id] = websocket
+    _editor_info.pop(session_id, None)
     logger.info(f"[bridge] 编辑器已连接: session={session_id[:8]}")
 
     try:
@@ -1085,11 +1143,21 @@ async def editor_websocket_endpoint(websocket: WebSocket) -> None:
                 message = json.loads(raw)
             except Exception:
                 continue
+            if not isinstance(message, dict) or _editor_sockets.get(session_id) is not websocket:
+                continue
             msg_type = message.get("type")
             if msg_type == "hello" and message.get("role") == "editor":
+                project_id = message.get("projectId")
+                if project_id is not None and project_id != session["project_id"]:
+                    await websocket.close(code=4403, reason="Editor project does not match session")
+                    break
+                revision = message.get("projectRevision")
                 _editor_info[session_id] = {
-                    "projectId": message.get("projectId"),
+                    "projectId": project_id,
                     "projectName": message.get("projectName"),
+                    "projectRevision": revision,
+                    "ready": message.get("ready") is True and project_id == session["project_id"]
+                    and isinstance(revision, int) and not isinstance(revision, bool),
                 }
             elif msg_type == "response":
                 request_id = message.get("id")

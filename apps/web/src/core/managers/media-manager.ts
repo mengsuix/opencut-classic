@@ -97,6 +97,7 @@ export class MediaManager {
 			this.notify();
 		} catch (error) {
 			console.error("Failed to load media assets:", error);
+			throw error;
 		} finally {
 			this.isLoading = false;
 			this.notify();

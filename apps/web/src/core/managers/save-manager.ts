@@ -47,6 +47,7 @@ export class SaveManager {
 
 	pause(): void {
 		this.isPaused = true;
+		this.clearTimer();
 	}
 
 	resume(): void {
@@ -87,8 +88,7 @@ export class SaveManager {
 
 		const activeProject = this.editor.project.getActiveOrNull();
 		if (!activeProject) return;
-		if (this.editor.project.getIsLoading()) return;
-		if (this.editor.project.getMigrationState().isMigrating) return;
+		if (this.isPaused || !this.editor.project.getIsReady()) return;
 
 		this.isSaving = true;
 		this.hasPendingSave = false;

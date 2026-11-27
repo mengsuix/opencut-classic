@@ -47,6 +47,9 @@ export class ProjectManager {
 	private savedProjects: TProjectMetadata[] = [];
 	private isLoading = true;
 	private isInitialized = false;
+	private projectRevision = 0;
+	private projectReady = false;
+	private operationQueue: Promise<unknown> = Promise.resolve();
 	private invalidProjectIds = new Set<string>();
 	private storageMigrationPromise: Promise<void> | null = null;
 	private listeners = new Set<() => void>();
@@ -64,6 +67,20 @@ export class ProjectManager {
 	private exportCancelRequested = false;
 
 	constructor(private editor: EditorCore) {}
+
+	getRevision(): number {
+		return this.projectRevision;
+	}
+
+	getIsReady(): boolean {
+		return this.projectReady && !this.isLoading && !this.migrationState.isMigrating && this.active !== null;
+	}
+
+	runExclusiveProjectOperation<T>(operation: () => T | Promise<T>): Promise<T> {
+		const result = this.operationQueue.then(operation);
+		this.operationQueue = result.catch(() => undefined);
+		return result;
+	}
 
 	private async ensureStorageMigrations(): Promise<void> {
 		if (this.storageMigrationPromise) {
@@ -85,6 +102,25 @@ export class ProjectManager {
 	}
 
 	async createNewProject({ name }: { name: string }): Promise<string> {
+		return this.runExclusiveProjectOperation(async () => {
+			this.projectRevision++;
+			this.projectReady = false;
+			this.isLoading = true;
+			this.editor.save.pause();
+			this.notify();
+			try {
+				const id = await this.createProject({ name });
+				this.projectReady = true;
+				return id;
+			} finally {
+				this.isLoading = false;
+				this.editor.save.resume();
+				this.notify();
+			}
+		});
+	}
+
+	private async createProject({ name }: { name: string }): Promise<string> {
 		const mainScene = buildDefaultScene({
 			name: t("timeline.mainScene"),
 			isMain: true,
@@ -133,18 +169,24 @@ export class ProjectManager {
 		}
 	}
 
-	async loadProject({ id }: { id: string }): Promise<void> {
-		if (!this.isInitialized) {
-			this.isLoading = true;
-			this.notify();
-		}
+	async loadProject({ id, signal, beforeLoad }: { id: string; signal?: AbortSignal; beforeLoad?: () => void }): Promise<void> {
+		return this.runExclusiveProjectOperation(async () => {
+			if (signal?.aborted) return;
+			beforeLoad?.();
+			if (this.active?.metadata.id === id && this.getIsReady()) return;
+			await this.loadProjectFromStorage({ id });
+		});
+	}
 
+	private async loadProjectFromStorage({ id }: { id: string }): Promise<void> {
+		this.projectRevision++;
+		this.projectReady = false;
+		this.isLoading = true;
 		this.editor.save.pause();
-		await this.ensureStorageMigrations();
-		this.editor.media.clearAllAssets();
-		this.editor.scenes.clearScenes();
+		this.notify();
 
 		try {
+			await this.ensureStorageMigrations();
 			const result = await storageService.loadProject({ id });
 			if (!result) {
 				throw new Error(`Project with id ${id} not found`);
@@ -152,6 +194,8 @@ export class ProjectManager {
 
 			const project = result.project;
 
+			this.editor.media.clearAllAssets();
+			this.editor.scenes.clearScenes();
 			this.active = project;
 			this.notify();
 
@@ -184,6 +228,7 @@ export class ProjectManager {
 					console.error("Failed to generate project thumbnail:", error);
 				}
 			}
+			this.projectReady = true;
 		} catch (error) {
 			console.error("Failed to load project:", error);
 			throw error;
@@ -196,6 +241,8 @@ export class ProjectManager {
 
 	async saveCurrentProject(): Promise<void> {
 		if (!this.active) return;
+		const active = this.active;
+		const revision = this.projectRevision;
 
 		try {
 			const scenes = this.editor.scenes.getScenes();
@@ -210,7 +257,9 @@ export class ProjectManager {
 			};
 
 			await storageService.saveProject({ project: updatedProject });
-			this.active = updatedProject;
+			if (this.projectRevision === revision && this.active === active) {
+				this.active = updatedProject;
+			}
 			this.updateMetadata(updatedProject);
 		} catch (error) {
 			console.error("Failed to save project:", error);
@@ -255,6 +304,10 @@ export class ProjectManager {
 	}
 
 	async loadAllProjects(): Promise<void> {
+		await this.runExclusiveProjectOperation(() => this.loadProjectList());
+	}
+
+	private async loadProjectList(): Promise<void> {
 		if (!this.isInitialized) {
 			this.isLoading = true;
 			this.notify();
@@ -282,6 +335,10 @@ export class ProjectManager {
 	}
 
 	async deleteProjects({ ids }: { ids: string[] }): Promise<void> {
+		await this.runExclusiveProjectOperation(() => this.deleteProjectRecords({ ids }));
+	}
+
+	private async deleteProjectRecords({ ids }: { ids: string[] }): Promise<void> {
 		const uniqueIds = Array.from(new Set(ids));
 		if (uniqueIds.length === 0) return;
 
@@ -304,6 +361,7 @@ export class ProjectManager {
 				this.active && idSet.has(this.active.metadata.id);
 
 			if (shouldClearActive) {
+				this.projectRevision++;
 				this.active = null;
 				this.editor.media.clearAllAssets();
 				this.editor.scenes.clearScenes();
@@ -315,12 +373,15 @@ export class ProjectManager {
 		}
 	}
 
-	closeProject(): void {
-		this.active = null;
-		this.notify();
-
-		this.editor.media.clearAllAssets();
-		this.editor.scenes.clearScenes();
+	async closeProject(): Promise<void> {
+		await this.runExclusiveProjectOperation(async () => {
+			if (this.active) await this.saveCurrentProject();
+			this.projectRevision++;
+			this.active = null;
+			this.editor.media.clearAllAssets();
+			this.editor.scenes.clearScenes();
+			this.notify();
+		});
 	}
 
 	async renameProject({
@@ -331,6 +392,12 @@ export class ProjectManager {
 		name: string;
 	}): Promise<void> {
 		try {
+			if (this.active?.metadata.id === id) {
+				this.active = { ...this.active, metadata: { ...this.active.metadata, name, updatedAt: new Date() } };
+				this.notify();
+				await this.saveCurrentProject();
+				return;
+			}
 			const result = await storageService.loadProject({ id });
 			if (!result) {
 				toast.error(t("toasts.projectNotFound"), {

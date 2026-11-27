@@ -19,6 +19,7 @@ type ResolveTrackPlacementParams = PlacementSubject & {
 	tracks: SceneTracks;
 	timeSpans: PlacementTimeSpan[];
 	strategy: PlacementStrategy;
+	preserveStartTime?: boolean;
 };
 
 function buildExistingTrackResult({
@@ -26,15 +27,17 @@ function buildExistingTrackResult({
 	trackIndex,
 	tracks,
 	timeSpans,
+	preserveStartTime = false,
 }: {
 	track: TimelineTrack;
 	trackIndex: number;
 	tracks: SceneTracks;
 	timeSpans: PlacementTimeSpan[];
+	preserveStartTime?: boolean;
 }): Extract<PlacementResult, { kind: "existingTrack" }> {
 	const firstSpan = timeSpans[0];
 	const requestedStartTime = firstSpan?.startTime ?? ZERO_MEDIA_TIME;
-	const adjustedStartTime = enforceMainTrackStart({
+	const adjustedStartTime = preserveStartTime ? requestedStartTime : enforceMainTrackStart({
 		tracks,
 		targetTrackId: track.id,
 		requestedStartTime,
@@ -162,6 +165,7 @@ export function resolveTrackPlacement({
 			trackIndex,
 			tracks,
 			timeSpans,
+			preserveStartTime: placement.preserveStartTime,
 		});
 		const adjustedTimeSpans = timeSpans.map((timeSpan, index) =>
 			index === 0 && existingTrackResult.adjustedStartTime !== undefined
@@ -187,6 +191,7 @@ export function resolveTrackPlacement({
 				trackIndex: existingTrackIndex,
 				tracks,
 				timeSpans,
+				preserveStartTime: placement.preserveStartTime,
 			});
 		}
 
@@ -214,6 +219,7 @@ export function resolveTrackPlacement({
 				trackIndex: strategy.trackIndex,
 				tracks,
 				timeSpans,
+				preserveStartTime: placement.preserveStartTime,
 			});
 		}
 
@@ -251,6 +257,7 @@ export function resolveTrackPlacement({
 				trackIndex: aboveTrackIndex,
 				tracks,
 				timeSpans,
+				preserveStartTime: placement.preserveStartTime,
 			});
 		}
 
@@ -265,6 +272,7 @@ export function resolveTrackPlacement({
 				trackIndex: firstAvailableTrackIndex,
 				tracks,
 				timeSpans,
+				preserveStartTime: placement.preserveStartTime,
 			});
 		}
 
