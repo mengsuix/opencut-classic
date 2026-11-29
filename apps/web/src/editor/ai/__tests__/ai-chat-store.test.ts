@@ -129,9 +129,12 @@ describe("unified agent references", () => {
 		});
 
 		const block = buildReferencesBlock(useAiChatStore.getState().references);
-		expect(block).toContain("[M1] 素材「素材」 type=video duration=12s mediaId=m1");
-		expect(block).toContain("trackId=v1 elementId=e1 range=1s~3s mediaId=m1");
-		expect(block).toContain("[C1] 画布区域 time=5s rect=[0.1,0.2,0.3,0.4]");
-		expect(block).toContain("[T1] 时间范围 start=3s end=8s");
+		expect(block).toBe([
+			"引用：",
+			"[M1] 素材「素材」 type=video duration=12s mediaId=m1",
+			"[E1] 元素「片段」 type=video trackId=v1 elementId=e1 range=1s~3s mediaId=m1",
+			"[C1] 区域 time=5s rect=[0.1,0.2,0.3,0.4]",
+			"[T1] 时间范围 start=3s end=8s",
+		].join("\n"));
 	});
 });

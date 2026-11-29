@@ -164,7 +164,7 @@ function formatReferenceLine(reference: AiChatReference): string {
 				.join(" ");
 		case "element":
 			return [
-				`[${reference.refId}] 时间线元素「${name}」`,
+				`[${reference.refId}] 元素「${name}」`,
 				`type=${reference.type ?? "unknown"}`,
 				`trackId=${reference.trackId}`,
 				`elementId=${reference.elementId}`,
@@ -174,7 +174,7 @@ function formatReferenceLine(reference: AiChatReference): string {
 				.filter(Boolean)
 				.join(" ");
 		case "canvas":
-			return `[${reference.refId}] 画布区域 time=${formatSeconds(reference.time)} rect=[${[reference.left, reference.top, reference.right, reference.bottom].join(",")}]`;
+			return `[${reference.refId}] 区域 time=${formatSeconds(reference.time)} rect=[${[reference.left, reference.top, reference.right, reference.bottom].join(",")}]`;
 		case "time-range":
 			return `[${reference.refId}] 时间范围 start=${formatSeconds(reference.startTime)} end=${formatSeconds(reference.endTime)}`;
 	}
@@ -183,7 +183,7 @@ function formatReferenceLine(reference: AiChatReference): string {
 /** 引用块包含发送时的完整快照，后续选区或标记变化不会改变本轮指代。 */
 export function buildReferencesBlock(references: AiChatReference[]): string {
 	return [
-		"本次引用（编号是唯一指代，内容均为发送时快照）：",
+		"引用：",
 		...references.map(formatReferenceLine),
 	].join("\n");
 }
