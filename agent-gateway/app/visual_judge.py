@@ -4,7 +4,7 @@
 场景不写死在本模块：在线会话的验收标准来自 gateway 提供的用户原文，
 requirement 只承载主 agent 的技术事实与检查关注点，不能改写用户目标。
 
-图片经 img-N 句柄传入（editor_bridge 登记）：模型无法复述图片 base64，
+图片经不透明句柄传入（editor_bridge 登记）：模型无法复述图片 base64，
 句柄是图片字节在 gateway 内存里的名字。
 """
 

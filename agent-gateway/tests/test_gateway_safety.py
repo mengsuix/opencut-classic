@@ -48,11 +48,11 @@ class GatewaySafetyTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_request_owner_socket_can_complete_response(self):
         owner, other = FakeSocket("owner"), FakeSocket("other")
-        with mock.patch.object(editor_bridge.auth, "resolve_user_id", new=mock.AsyncMock(return_value="user")), mock.patch.object(editor_bridge.db, "fetchval", new=mock.AsyncMock(return_value="user")):
+        with mock.patch.object(editor_bridge.auth, "resolve_user_id", new=mock.AsyncMock(return_value="user")), mock.patch.object(editor_bridge.db, "fetchrow", new=mock.AsyncMock(return_value={"user_id": "user", "project_id": "project"})):
             tasks = [asyncio.create_task(editor_bridge.editor_websocket_endpoint(ws)) for ws in [owner, other]]
             try:
-                await owner.accepted.wait()
-                await other.accepted.wait()
+                await asyncio.wait_for(owner.accepted.wait(), 1)
+                await asyncio.wait_for(other.accepted.wait(), 1)
                 future = asyncio.get_running_loop().create_future()
                 timer = mock.Mock()
                 editor_bridge._pending["test-owner-request"] = (future, timer, owner)

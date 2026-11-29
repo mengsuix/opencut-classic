@@ -204,7 +204,7 @@ const TOOLS = [
 	{
 		name: "get_user_marks",
 		description:
-			"Get the user's visual marks for pointing at regions: canvasRects = rects the user drew on the preview (each with a label id like \"C1\", \"C2\", … shown on the rect, plus canvas fractions 0~1, top-left origin — the same coordinate system as masks.set_canvas_rect, usable directly as its rect; includes the playhead time in seconds it was drawn at), timeRanges = time ranges the user marked on the timeline (each with a label id like \"T1\", \"T2\", … shown on the band; seconds). The user can mark several of each and points at one by its label (e.g. \"C1\"); both are empty arrays when nothing is marked. Clear them with execute_command marks.clear after use.",
+			"Get the user's visual marks for pointing at regions: canvasRects = rects the user drew on the preview (each with a label id like \"C1\", \"C2\", … shown on the rect, plus canvas fractions 0~1, top-left origin — the same coordinate system as masks.set_canvas_rect, usable directly as its rect; includes the playhead time in seconds it was drawn at), timeRanges = time ranges the user marked on the timeline (each with a label id like \"T1\", \"T2\", … shown on the band; seconds). The user can mark several of each and points at one by its label (e.g. \"C1\"); both are empty arrays when nothing is marked. These are unsent draft references, not the snapshots in sent messages. Sent references need no cleanup. To clear consumed draft marks, execute marks.clear with their explicit refIds; never clear newly added marks for the next message.",
 		inputSchema: { type: "object", properties: {} },
 	},
 	{

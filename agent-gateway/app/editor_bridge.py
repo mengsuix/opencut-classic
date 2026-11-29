@@ -15,6 +15,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import WebSocket, WebSocketDisconnect
 from claude_agent_sdk import create_sdk_mcp_server, tool
@@ -190,13 +191,21 @@ def _state_digest(state) -> dict | None:
             for value in node:
                 visit(value)
 
-    visit(state.get("scenes", state))
+    visit(state.get("tracks"))
     return {"tracks": tracks}
+
+
+_IMAGE_COMMAND_TOOLS = {
+    "preview.capture": "get_preview_frame",
+    "preview.capture_sequence": "get_preview_sequence",
+    "media.read": "read_media",
+    "html.preview": "preview_html",
+}
 
 
 def _classify_command(command: str, args: dict) -> str:
     verb = command.split(".", 1)[-1]
-    if command in ("html.preview", "subtitles.plan") or verb.startswith(("list", "get", "read", "describe")) or verb == "status":
+    if command in _IMAGE_COMMAND_TOOLS or command == "subtitles.plan" or verb.startswith(("list", "get", "read", "describe")) or verb == "status":
         return "read"
     if command == "fx.place":
         return "added" if args.get("mode") == "overlay" else "modified"
@@ -259,19 +268,17 @@ def build_editor_mcp_server(
     """为某个 session 构建 MCP server，闭包读取服务端维护的用户原文。"""
 
     # 图片句柄缓存：模型能"看"图但无法在工具参数里复述图片原文，
-    # 故回传给模型的图片同时在此登记 img-N 句柄，judge_visual 等工具
+    # 故回传给模型的图片同时在此登记不透明句柄，judge_visual 等工具
     # 凭句柄取图，图片字节不再传输。
     image_handles: dict[str, tuple[str, str]] = {}  # handle -> (base64_data, mime)
     pinned_handles: set[str] = set()  # judge_visual 参考图句柄，不参与 FIFO 淘汰
-    handle_seq = {"img": 0}
     MAX_IMAGE_HANDLES = 20
     # 本轮编辑器命令日志：最终回复由 gateway 自动附加摘要，不依赖模型主动核对。
     if change_log is None:
         change_log = []
 
     def _register_image(base64_data: str, mime: str) -> str:
-        handle_seq["img"] += 1
-        handle = f"img-{handle_seq['img']}"
+        handle = f"img-{uuid4().hex}"
         image_handles[handle] = (base64_data, mime)
         # 新句柄一并保护：否则存量全是固定参考图时，新图会被立即淘汰
         _evict_oldest_unpinned(
@@ -323,6 +330,9 @@ def build_editor_mcp_server(
         command = args.get("command")
         if not isinstance(command, str) or not command:
             return _error("缺少必填参数: command")
+        image_tool = _IMAGE_COMMAND_TOOLS.get(command)
+        if image_tool:
+            return _error(f"{command} 请使用专用工具 {image_tool}，以返回图片及图片句柄，而不是 base64 文本")
         cmd_args = args.get("args")
         if not isinstance(cmd_args, dict):
             cmd_args = {}
@@ -404,7 +414,9 @@ def build_editor_mcp_server(
         if data_url.startswith("data:") and ";" in data_url:
             mime = data_url[5 : data_url.index(";")]
         meta = {
-            k: result[k] for k in ("width", "height", "time") if k in (result or {})
+            k: result[k]
+            for k in ("width", "height", "time", "rect", "warning", "missingMedia")
+            if k in (result or {})
         }
         meta["imageHandle"] = _register_image(base64_data, mime)
         return {
@@ -442,6 +454,10 @@ def build_editor_mcp_server(
                     "items": {"type": "number"},
                     "description": "显式指定抽样时间点（秒，最多 24 个）；传入后覆盖 start/end/count",
                 },
+                "dedupe": {
+                    "type": "boolean",
+                    "description": "丢弃近同帧（默认 true）；需保留全部采样帧时设为 false",
+                },
                 "cellWidth": {
                     "type": "number",
                     "description": "拼图每格像素宽，默认 320，允许 120~640（超出拒绝而非截断）。像素级细节请改用 get_preview_frame 加 rect。",
@@ -458,6 +474,9 @@ def build_editor_mcp_server(
         purpose_error = _apply_sequence_purpose(args, payload)
         if purpose_error:
             return _error(purpose_error)
+        dedupe = args.get("dedupe")
+        if isinstance(dedupe, bool):
+            payload["dedupe"] = dedupe
         cell_width = args.get("cellWidth")
         if isinstance(cell_width, (int, float)) and not isinstance(cell_width, bool):
             if cell_width < 120 or cell_width > 640:
@@ -499,7 +518,7 @@ def build_editor_mcp_server(
             mime = data_url[5 : data_url.index(";")]
         meta = {
             k: result[k]
-            for k in ("width", "height", "sampled", "kept", "dropped", "frames")
+            for k in ("width", "height", "sampled", "kept", "dropped", "frames", "warning", "missingMedia")
             if k in (result or {})
         }
         meta["imageHandle"] = _register_image(base64_data, mime)
@@ -611,6 +630,7 @@ def build_editor_mcp_server(
                 "name",
                 "type",
                 "duration",
+                "hasAudio",
                 "width",
                 "height",
                 "sampled",
@@ -1028,7 +1048,7 @@ def build_editor_mcp_server(
                 or not lo <= len(handles) <= hi
                 or not all(isinstance(h, str) for h in handles)
             ):
-                return _error(f"{key} 必须是 {lo}~{hi} 个句柄字符串（img-N）")
+                return _error(f"{key} 必须是 {lo}~{hi} 个图片工具返回的句柄字符串")
             images: list[tuple[bytes, str]] = []
             for handle in handles:
                 entry = image_handles.get(handle)
@@ -1059,7 +1079,7 @@ def build_editor_mcp_server(
         if overview_stamps:
             try:
                 overview = await call_editor(session_id, "preview.capture_sequence", {
-                    "timestamps": overview_stamps, "cellWidth": 640,
+                    "timestamps": overview_stamps, "cellWidth": 640, "dedupe": False,
                 })
                 data_url = overview["dataUrl"]
                 header, b64_data = data_url.split(",", 1)
@@ -1067,9 +1087,14 @@ def build_editor_mcp_server(
                 if mime not in ("image/png", "image/jpeg", "image/webp"):
                     raise ValueError("Unexpected overview image format")
                 result_images.insert(0, (base64.b64decode(b64_data, validate=True), mime))
+                evidence = {
+                    key: overview[key]
+                    for key in ("sampled", "kept", "dropped", "frames", "warning", "missingMedia")
+                    if key in overview
+                }
                 requirement = (
-                    f"效果图1是服务端刚抓取的时间线联系表，采样时刻（秒）：{overview_stamps}；"
-                    f"后续效果图为补充细节。\n{requirement}"
+                    f"效果图1是服务端刚抓取的时间线联系表，实际采样结果（frames 单位为秒）："
+                    f"{json.dumps(evidence, ensure_ascii=False)}；后续效果图为补充细节。\n{requirement}"
                 )
             except Exception as e:
                 return _error(f"完整联系表取证失败: {e}")

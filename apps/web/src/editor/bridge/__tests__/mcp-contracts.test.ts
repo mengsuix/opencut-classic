@@ -215,6 +215,55 @@ function templateRasterizer(code: string, width = 80, height = 40, patterned = f
 	};
 }
 
+describe("marks draft isolation", () => {
+	let store: (typeof import("@/editor/ai/ai-chat-store"))["useAiChatStore"];
+
+	beforeEach(async () => {
+		({ useAiChatStore: store } = await import("@/editor/ai/ai-chat-store"));
+		store.getState().clearReferences({ resetNumbering: true });
+	});
+
+	afterEach(() => store.getState().clearReferences({ resetNumbering: true }));
+
+	function addMarks() {
+		store.getState().addReference({ reference: { kind: "canvas", name: "区域", left: 0, top: 0, right: 1, bottom: 1, time: 1 } });
+		store.getState().addReference({ reference: { kind: "time-range", name: "时间", startTime: 1, endTime: 2 } });
+	}
+
+	test("clears only named marks and preserves references added after reading", () => {
+		const { run } = fixture([]);
+		addMarks();
+		expect(run("marks.get")).toMatchObject({ canvasRects: [{ id: "C1" }], timeRanges: [{ id: "T1" }] });
+		addMarks();
+		store.getState().addReference({ reference: { kind: "media", mediaId: "m", name: "素材", type: "image" } });
+		expect(run("marks.clear", { refIds: ["C1", "T1", "M1", "C1", "unknown"], target: "canvasRects" })).toEqual({ cleared: "canvasRects", clearedRefIds: ["C1"] });
+		expect(run("marks.clear", { refIds: ["C1", "T1", "M1"], target: "timeRanges" })).toEqual({ cleared: "timeRanges", clearedRefIds: ["T1"] });
+		expect(run("marks.clear", { refIds: ["C1", "T1"] })).toEqual({ cleared: "all", clearedRefIds: [] });
+		expect(store.getState().references.map((ref) => ref.refId)).toEqual(["C2", "T2", "M1"]);
+	});
+
+	test("cleanup for a sent snapshot never removes the next draft", () => {
+		const { run } = fixture([]);
+		addMarks();
+		const sentIds = store.getState().references.map((ref) => ref.refId);
+		store.getState().clearReferences();
+		addMarks();
+		expect(run("marks.clear", { refIds: sentIds })).toEqual({ cleared: "all", clearedRefIds: [] });
+		expect(store.getState().references.map((ref) => ref.refId)).toEqual(["C2", "T2"]);
+		expect(run("marks.clear", { refIds: ["C2", "T2"] })).toEqual({ cleared: "all", clearedRefIds: ["C2", "T2"] });
+	});
+
+	test("rejects unscoped or malformed cleanup before deleting anything", () => {
+		const { run } = fixture([]);
+		addMarks();
+		for (const args of [{}, { target: "all" }, { refIds: null }, { refIds: "C1" }, { refIds: ["C1", 1] }, { refIds: ["C1", " "] }, ...["invalid", "", null, false, 1, {}, ["canvasRects"]].map((target) => ({ refIds: ["C1", "T1"], target }))]) {
+			expect(() => run("marks.clear", args)).toThrow();
+			expect(store.getState().references.map((ref) => ref.refId)).toEqual(["C1", "T1"]);
+		}
+		expect(run("marks.clear", { refIds: [] })).toEqual({ cleared: "all", clearedRefIds: [] });
+	});
+});
+
 describe("MCP method contracts", () => {
 	test("rejects a second mask before writing state", () => {
 		const { tracks, writes, run } = fixture([video("a")]);
