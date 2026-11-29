@@ -296,7 +296,7 @@ function InputArea() {
 						}
 					}}
 					placeholder="描述你想做的剪辑..."
-					className="max-h-32 min-h-9 flex-1 resize-none text-sm"
+					className="max-h-60 min-h-9 flex-1 resize-none text-sm [field-sizing:content]"
 					rows={1}
 				/>
 				{sending ? (
