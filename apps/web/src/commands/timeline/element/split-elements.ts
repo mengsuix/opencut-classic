@@ -140,6 +140,11 @@ export class SplitElementsCommand extends Command {
 					a: element.trimStart,
 					b: leftSourceSpan,
 				});
+				const leftParams = Object.fromEntries(
+					Object.entries(element.params).filter(
+						([key]) => !key.startsWith("transition."),
+					),
+				);
 
 				if (this.retainSide === "left") {
 					splitResult = [
@@ -147,6 +152,7 @@ export class SplitElementsCommand extends Command {
 							...element,
 							duration: leftVisibleDuration,
 							trimEnd: leftTrimEnd,
+							params: leftParams,
 							animations: leftAnimations,
 							...(retimeRef !== undefined ? { retime: retimeRef } : {}),
 						},
@@ -179,6 +185,7 @@ export class SplitElementsCommand extends Command {
 							...element,
 							duration: leftVisibleDuration,
 							trimEnd: leftTrimEnd,
+							params: leftParams,
 							animations: leftAnimations,
 							...(retimeRef !== undefined ? { retime: retimeRef } : {}),
 						},

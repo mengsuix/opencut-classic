@@ -137,6 +137,7 @@ const CODE_TRANSITION_TEMPLATES = [
 	ctx.arc(cx, cy, Math.hypot(cx, cy) + 1, start, angle, sign < 0);
 	ctx.closePath();
 	ctx.clip();
+	ctx.clearRect(0, 0, width, height);
 	ctx.drawImage(inputs[1], 0, 0, width, height);
 	ctx.restore();
 	const dx = Math.cos(angle);
@@ -2154,12 +2155,6 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				const effectParams: ParamValues = {
 					[CODE_EFFECT_CODE_KEY]: code,
 				};
-				if (element.params["transition.inputPlayback"] !== undefined) {
-					effectParams["transition.inputPlayback"] = "";
-				}
-				if (element.params["transition.templateId"] !== undefined) {
-					effectParams["transition.templateId"] = "";
-				}
 				for (const key of Object.keys(element.params)) {
 					if (key.startsWith(CODE_EFFECT_PARAMS_PREFIX)) effectParams[key] = "";
 				}

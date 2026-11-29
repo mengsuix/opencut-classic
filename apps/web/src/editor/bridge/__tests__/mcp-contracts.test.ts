@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-type-assertion, opencut/prefer-object-params -- Isolated MCP fixtures supply only the editor surface used by each handler. */
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { createCanvas } from "@napi-rs/canvas";
+import { createCanvas, type Canvas } from "@napi-rs/canvas";
 import { runInNewContext } from "node:vm";
 import type { MediaAsset } from "@/media/types";
 import type { EditorCore } from "@/core";
@@ -70,6 +70,8 @@ const { UpsertKeyframeCommand } =
 	await import("@/commands/timeline/element/keyframes/upsert-keyframe");
 const { ReplaceRangeCommand } =
 	await import("@/commands/timeline/element/replace-range");
+const { SplitElementsCommand } =
+	await import("@/commands/timeline/element/split-elements");
 const { resolveMaskParamsAtTime } =
 	await import("@/animation/mask-param-channel");
 const { coerceParamValue, getParamNumericRange } = await import("@/params");
@@ -188,7 +190,7 @@ function fixture(elements: VideoElement[]) {
 	return { tracks, writes, curves, run, editor, upsert, execute };
 }
 
-function pixel(canvas: ReturnType<typeof createCanvas>, x: number, y: number) {
+function pixel(canvas: Canvas, x: number, y: number) {
 	return [...canvas.getContext("2d").getImageData(x, y, 1, 1).data];
 }
 
@@ -450,8 +452,9 @@ describe("MCP method contracts", () => {
 			"transition.param.direction": "", "transition.inputPlayback": "timeline",
 		});
 		run("transitions.apply_template", { ...args, templateId: "rotate" });
+		const transitionParams = { ...tracks.main.elements[0].params };
 		run("code_render.apply", { ...args, mode: "effect", code: "function render() {}" });
-		expect(tracks.main.elements[0].params).toMatchObject({ "transition.templateId": "" });
+		expect(tracks.main.elements[0].params).toMatchObject(transitionParams);
 	});
 
 	test("general patches allow free transition code edits and clear stale template identity", () => {
@@ -501,6 +504,64 @@ describe("MCP method contracts", () => {
 		}
 		expect([...draw(0.25).getContext("2d").getImageData(0, 0, 80, 40).data]).toEqual([...clockwise.getContext("2d").getImageData(0, 0, 80, 40).data]);
 	});
+
+	test("scan replaces swept pixels with transparent and translucent incoming pixels", () => {
+		const { run, tracks } = fixture([video("a"), video("b", 7000)]);
+		run("transitions.apply_template", { templateId: "pointer-scan", trackId: "main", elementId: "a", duration: 1 });
+		const render = runInNewContext(`${tracks.main.elements[0].params["transition.code"]}; render`);
+		const a = createCanvas(80, 40);
+		a.getContext("2d").fillStyle = "red";
+		a.getContext("2d").fillRect(0, 0, 80, 40);
+		const b = createCanvas(80, 40);
+		b.getContext("2d").fillStyle = "rgba(0, 0, 255, 0.5)";
+		b.getContext("2d").fillRect(10, 10, 60, 20);
+		for (const direction of ["clockwise", "counterclockwise"]) {
+			const x = direction === "clockwise" ? 65 : 15;
+			for (const progress of [0.25, 0.5, 0.75, 0.999, 1]) {
+				const canvas = createCanvas(80, 40);
+				render(canvas.getContext("2d"), { inputs: [a, b], progress, width: 80, height: 40, params: { direction } });
+				expect(pixel(canvas, x, 5)).toEqual([0, 0, 0, 0]);
+				expect(pixel(canvas, x, 15)).toEqual(pixel(b, x, 15));
+				if (progress === 0.25) expect(pixel(canvas, 80 - x, 5)).toEqual([255, 0, 0, 255]);
+			}
+		}
+	});
+
+	for (const retainSide of ["both", "left", "right"] as const) {
+		test(`split ${retainSide} keeps transition only at the original end through undo/redo`, () => {
+			const { editor, run } = fixture([
+				{ ...video("a"), params: { opacity: 0.7 }, isSourceAudioEnabled: true },
+				video("b", 7000),
+			]);
+			run("transitions.apply_template", { templateId: "pointer-scan", trackId: "main", elementId: "a", duration: 0.36 });
+			const before = editor.scenes.getActiveScene().tracks;
+			const originalParams = { ...before.main.elements[0].params };
+			const command = new SplitElementsCommand({
+				elements: [{ trackId: "main", elementId: "a" }], splitTime: 6000 as MediaTime, retainSide,
+			});
+			const checkSplit = () => {
+				const elements = editor.scenes.getActiveScene().tracks.main.elements;
+				expect(elements).toHaveLength(retainSide === "both" ? 3 : 2);
+				expect(elements.at(-1)).toBe(before.main.elements[1]);
+				for (const part of elements.slice(0, -1)) {
+					const isLeft = part.startTime === 5000;
+					expect(part.params).toEqual(isLeft ? { opacity: 0.7 } : originalParams);
+					expect(part).toMatchObject({
+						startTime: isLeft ? 5000 : 6000, duration: 1000,
+						trimStart: isLeft ? 0 : 1000, trimEnd: isLeft ? 1000 : 0,
+						isSourceAudioEnabled: true,
+					});
+				}
+				expect(before.main.elements[0].params).toEqual(originalParams);
+			};
+			command.execute();
+			checkSplit();
+			command.undo();
+			expect(editor.scenes.getActiveScene().tracks).toBe(before);
+			command.redo();
+			checkSplit();
+		});
+	}
 
 	test("fixed rotate covers every pixel throughout both directions without black or transparent flashes", () => {
 		const { run, tracks } = fixture([video("a"), video("b", 7000)]);
@@ -586,7 +647,7 @@ describe("MCP method contracts", () => {
 		expect(writes).toHaveBeenCalledTimes(1);
 	});
 
-	test("default timeline overwrites stale motion and effects clear its parameter", () => {
+	test("default timeline overwrites stale motion but effects preserve its parameter", () => {
 		const { tracks, run } = fixture([video("a"), video("b", 7000)]);
 		const args = {
 			mode: "transition", trackId: "main", elementId: "a", duration: 1,
@@ -599,7 +660,7 @@ describe("MCP method contracts", () => {
 		expect(tracks.main.elements[0].params["transition.inputPlayback"]).toBe("timeline");
 		run("code_render.apply", { ...args, inputPlayback: "motion" });
 		run("code_render.apply", { ...args, mode: "effect" });
-		expect(tracks.main.elements[0].params["transition.inputPlayback"]).toBe("");
+		expect(tracks.main.elements[0].params["transition.inputPlayback"]).toBe("motion");
 	});
 
 	test("motion rejects invalid windows and frozen inputs before mutation", () => {
