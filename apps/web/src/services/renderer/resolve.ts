@@ -43,6 +43,7 @@ import { resolveColorAtTime, resolveOpacityAtTime } from "@/animation/values";
 import { resolveTransformAtTime } from "@/rendering/animation-values";
 import {
 	videoCache,
+	type PreviewFrameSize,
 	type VideoDecodeChannel,
 } from "@/services/video-cache/service";
 import type { CanvasRenderer } from "./canvas-renderer";
@@ -80,6 +81,54 @@ type ResolveContext = {
 	requestId: symbol;
 	snapshotVideo?: boolean;
 };
+
+/** Upload/cache sizes snap to this step so animated scale doesn't thrash. */
+const PREVIEW_FRAME_BUCKET_PX = 256;
+
+/**
+ * For the on-screen preview shown smaller than 1:1, the long edge (device px)
+ * a video layer occupies, given its native size. Enables the preview frame
+ * cache at exactly the resolution the upload would use anyway.
+ */
+function previewFrameSize({
+	node,
+	context,
+}: {
+	node: VideoNode;
+	context: ResolveContext;
+}): PreviewFrameSize | undefined {
+	const { renderer } = context;
+	const displayScale = renderer.displayScale;
+	if (
+		renderer.priority !== "interactive" ||
+		context.snapshotVideo ||
+		!displayScale ||
+		displayScale >= 1
+	) {
+		return undefined;
+	}
+	const transform = resolveTransformAtTime({
+		baseTransform: node.params.transform,
+		animations: node.params.animations,
+		localTime: getElementLocalTime({
+			timelineTime: context.time,
+			elementStartTime: node.params.timeOffset,
+			elementDuration: node.params.duration,
+		}),
+	});
+	const layerScale = Math.max(
+		Math.abs(transform.scaleX),
+		Math.abs(transform.scaleY),
+	);
+	return ({ width, height }) => {
+		const contain = Math.min(renderer.width / width, renderer.height / height);
+		const onScreen = Math.max(width, height) * contain * layerScale * displayScale;
+		return Math.max(
+			PREVIEW_FRAME_BUCKET_PX,
+			Math.ceil(onScreen / PREVIEW_FRAME_BUCKET_PX) * PREVIEW_FRAME_BUCKET_PX,
+		);
+	};
+}
 
 function decodeChannel(renderer: CanvasRenderer): VideoDecodeChannel {
 	return renderer.priority === "interactive" ? "preview" : "background";
@@ -350,6 +399,7 @@ async function resolveVideoNode({
 		prefetch: !context.cancelVideoDecode && !context.snapshotVideo,
 		requestId: context.requestId,
 		channel: decodeChannel(context.renderer),
+		previewSize: previewFrameSize({ node, context }),
 	});
 	// A superseded render must not publish its (stale) resolved state: the
 	// assignment in resolveNode happens right after this function returns, and
@@ -359,11 +409,14 @@ async function resolveVideoNode({
 		return null;
 	}
 
+	// Cached preview frames are stored downscaled; layout uses native size.
+	const sourceWidth = frame.sourceWidth ?? frame.canvas.width;
+	const sourceHeight = frame.sourceHeight ?? frame.canvas.height;
 	const visualState = resolveVisualState({
 		params: node.params,
 		context,
-		sourceWidth: frame.canvas.width,
-		sourceHeight: frame.canvas.height,
+		sourceWidth,
+		sourceHeight,
 	});
 	if (!visualState) {
 		return null;
@@ -378,8 +431,8 @@ async function resolveVideoNode({
 	return {
 		...visualState,
 		source,
-		sourceWidth: frame.canvas.width,
-		sourceHeight: frame.canvas.height,
+		sourceWidth,
+		sourceHeight,
 		// 帧时间戳作为纹理内容标识：pool 化的 canvas 会跨帧复用（对象 identity
 		// 不可靠），合成器据此判断是否需要重新上传。
 		sourceTimestamp: frame.timestamp,

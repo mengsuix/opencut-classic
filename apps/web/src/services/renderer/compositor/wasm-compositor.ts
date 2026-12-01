@@ -190,10 +190,12 @@ class WasmCompositor {
 				(typeof HTMLCanvasElement !== "undefined" &&
 					texture.source instanceof HTMLCanvasElement)) &&
 			isCanvasUploadable(texture.source);
+		// The source canvas may be smaller than the logical size (downscaled
+		// preview frame cache), so compare against its real pixel size.
 		const needsCopy =
 			!(texture.source instanceof OffscreenCanvas) ||
-			uploadSize.width !== texture.width ||
-			uploadSize.height !== texture.height;
+			texture.source.width !== uploadSize.width ||
+			texture.source.height !== uploadSize.height;
 		const scratch =
 			needsCopy && sourceIsCleanCanvas
 				? this.downscaleScratch.get(texture.id)
@@ -202,8 +204,6 @@ class WasmCompositor {
 			source: texture.source,
 			width: uploadSize.width,
 			height: uploadSize.height,
-			sourceWidth: texture.width,
-			sourceHeight: texture.height,
 			scratch,
 			label: `texture upload ${texture.id}`,
 		});
@@ -318,22 +318,21 @@ function ensureOffscreenCanvas({
 	source,
 	width,
 	height,
-	sourceWidth,
-	sourceHeight,
 	scratch,
 	label,
 }: {
 	source: CanvasImageSource;
 	width: number;
 	height: number;
-	sourceWidth: number;
-	sourceHeight: number;
 	/** Reusable canvas for downscaled uploads (avoids a per-frame allocation). */
 	scratch?: OffscreenCanvas;
 	label: string;
 }): OffscreenCanvas {
-	const isResized = width !== sourceWidth || height !== sourceHeight;
-	if (source instanceof OffscreenCanvas && !isResized) {
+	if (
+		source instanceof OffscreenCanvas &&
+		source.width === width &&
+		source.height === height
+	) {
 		return source;
 	}
 

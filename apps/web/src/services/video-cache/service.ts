@@ -3,12 +3,58 @@ import {
 	ALL_FORMATS,
 	BlobSource,
 	CanvasSink,
+	EncodedPacketSink,
 	type WrappedCanvas,
 } from "mediabunny";
+import { markCanvasUploadable } from "@/services/renderer/canvas-uploadable";
+
+/**
+ * A decoded frame. Frames served from the preview frame cache are stored
+ * downscaled, so `sourceWidth/sourceHeight` carry the native size that layout
+ * must use; undefined means the canvas itself is native size.
+ */
+export type VideoFrameResult = WrappedCanvas & {
+	sourceWidth?: number;
+	sourceHeight?: number;
+};
+
+/**
+ * Preview-only: long edge (device px) at which a frame of the given native
+ * size is shown. Enables the preview frame cache, sized to what is visible.
+ */
+export type PreviewFrameSize = (size: { width: number; height: number }) => number;
+
+/**
+ * Downscaled copy of a decoded preview frame. Decoders only move forward: any
+ * step backward re-decodes from the previous key frame (a whole GOP — ~100ms
+ * for two 1080p layers). Caching the frames walked through on a backward seek,
+ * plus every frame shown, makes stepping/scrubbing back and revisits free.
+ */
+interface CachedFrame {
+	sinkKey: string;
+	timestamp: number;
+	duration: number;
+	canvas: OffscreenCanvas;
+	longEdge: number;
+	bytes: number;
+}
+
+/** Total preview frame cache, across all media (RGBA bytes). */
+const PREVIEW_FRAME_CACHE_BYTES = 160 * 1024 * 1024;
+const PREVIEW_FRAME_CANVAS_POOL = 8;
+/** How far before a backward seek target frames are cached (seconds). */
+const BACKWARD_CACHE_WINDOW_S = 1;
 
 interface VideoSinkData {
+	key: string;
 	input: Input;
 	sink: CanvasSink;
+	packetSink: EncodedPacketSink;
+	/** Native frame size, known after the first decoded frame (0 before). */
+	sourceWidth: number;
+	sourceHeight: number;
+	/** Preview frame cache entries, sorted by timestamp. */
+	frameCache: CachedFrame[];
 	iterator: AsyncGenerator<WrappedCanvas, void, unknown> | null;
 	currentFrame: WrappedCanvas | null;
 	nextFrame: WrappedCanvas | null;
@@ -32,7 +78,7 @@ interface VideoCachePerfSpan {
 	canvasesMs?: number;
 	firstFrameMs?: number;
 	iterateMs?: number;
-	path?: "current" | "iterate" | "seek";
+	path?: "current" | "iterate" | "seek" | "cache";
 	aborted?: boolean;
 }
 
@@ -84,10 +130,53 @@ function sinkKey({
 	return channel === "preview" ? mediaId : `${mediaId}::${channel}`;
 }
 
+function isCachedResult(frame: VideoFrameResult): boolean {
+	return frame.sourceWidth !== undefined;
+}
+
+/** Index of the first entry with timestamp >= `timestamp`. */
+function lowerBound({
+	entries,
+	timestamp,
+}: {
+	entries: CachedFrame[];
+	timestamp: number;
+}): number {
+	let low = 0;
+	let high = entries.length;
+	while (low < high) {
+		const mid = (low + high) >> 1;
+		if (entries[mid].timestamp < timestamp) low = mid + 1;
+		else high = mid;
+	}
+	return low;
+}
+
+/** The cached frame on screen at `time` (start <= time < start + duration). */
+function findCachedFrame({
+	entries,
+	time,
+}: {
+	entries: CachedFrame[];
+	time: number;
+}): CachedFrame | null {
+	const index = lowerBound({ entries, timestamp: time });
+	const exact = entries[index];
+	if (exact && exact.timestamp === time) return exact;
+	const previous = entries[index - 1];
+	if (previous && time < previous.timestamp + previous.duration) {
+		return previous;
+	}
+	return null;
+}
+
 export class VideoCache {
 	private sinks = new Map<string, VideoSinkData>();
 	private initPromises = new Map<string, Promise<void>>();
 	private frameChain = new Map<string, Promise<unknown>>();
+	private frameCacheLru = new Set<CachedFrame>();
+	private frameCacheBytes = 0;
+	private frameCanvasPool: OffscreenCanvas[] = [];
 
 	async getFrameAt({
 		mediaId,
@@ -97,6 +186,7 @@ export class VideoCache {
 		prefetch = true,
 		requestId,
 		channel = "preview",
+		previewSize,
 	}: {
 		mediaId: string;
 		file: File;
@@ -106,7 +196,9 @@ export class VideoCache {
 		requestId: symbol;
 		/** Which decoder to use; see `VideoDecodeChannel`. */
 		channel?: VideoDecodeChannel;
-	}): Promise<WrappedCanvas | null> {
+		/** Enables the preview frame cache; see `PreviewFrameSize`. */
+		previewSize?: PreviewFrameSize;
+	}): Promise<VideoFrameResult | null> {
 		const perf = createPerfSpan({ mediaId, time });
 		const key = sinkKey({ mediaId, channel });
 		await this.ensureSink({ mediaId: key, file });
@@ -149,8 +241,13 @@ export class VideoCache {
 					prefetch,
 					requestId,
 					perf,
+					previewSize,
 				});
-				return sinkData.latestRequestId === requestId ? frame : null;
+				if (sinkData.latestRequestId !== requestId) return null;
+				if (frame && previewSize && !isCachedResult(frame)) {
+					this.rememberFrame({ sinkData, frame, previewSize });
+				}
+				return frame;
 			} finally {
 				if (perf) perf.resolveMs = performance.now() - resolveStartedAt;
 				if (sinkData.activeRequestId === requestId) {
@@ -182,6 +279,7 @@ export class VideoCache {
 		prefetch,
 		requestId,
 		perf,
+		previewSize,
 	}: {
 		sinkData: VideoSinkData;
 		time: number;
@@ -189,7 +287,8 @@ export class VideoCache {
 		prefetch: boolean;
 		requestId: symbol;
 		perf: VideoCachePerfSpan | null;
-	}): Promise<WrappedCanvas | null> {
+		previewSize?: PreviewFrameSize;
+	}): Promise<VideoFrameResult | null> {
 		throwIfAborted(signal);
 		if (sinkData.latestRequestId !== requestId) {
 			return null;
@@ -215,7 +314,12 @@ export class VideoCache {
 			sinkData.iterator &&
 			sinkData.currentFrame &&
 			time >= sinkData.lastTime &&
-			time < sinkData.lastTime + 2.0
+			(time < sinkData.lastTime + 2.0 ||
+				// Farther ahead but still in the GOP the decoder is in: decoding
+				// forward from here is strictly less work than restarting at the
+				// key frame.
+				((await this.keyTimestampAt({ sinkData, time })) ?? Infinity) <=
+					sinkData.lastTime)
 		) {
 			if (perf) perf.path = "iterate";
 			const iterateStartedAt = performance.now();
@@ -237,7 +341,170 @@ export class VideoCache {
 			}
 		}
 
-		return this.seekToTime({ sinkData, time, signal, requestId, perf });
+		const cached = this.lookupCachedFrame({ sinkData, time, previewSize });
+		if (cached) {
+			if (perf) perf.path = "cache";
+			return cached;
+		}
+
+		return this.seekToTime({
+			sinkData,
+			time,
+			signal,
+			requestId,
+			perf,
+			// Backward seeks decode the whole GOP up to `time` anyway; walk it
+			// visibly so the frames can be cached for the next steps back.
+			walkFromKeyFrame: Boolean(previewSize) && time < sinkData.lastTime,
+			previewSize,
+		});
+	}
+
+	private async keyTimestampAt({
+		sinkData,
+		time,
+	}: {
+		sinkData: VideoSinkData;
+		time: number;
+	}): Promise<number | null> {
+		try {
+			const packet = await sinkData.packetSink.getKeyPacket(time, {
+				metadataOnly: true,
+			});
+			return packet ? packet.timestamp : null;
+		} catch {
+			return null;
+		}
+	}
+
+	private lookupCachedFrame({
+		sinkData,
+		time,
+		previewSize,
+	}: {
+		sinkData: VideoSinkData;
+		time: number;
+		previewSize?: PreviewFrameSize;
+	}): VideoFrameResult | null {
+		if (!previewSize || sinkData.sourceWidth === 0) return null;
+		const entry = findCachedFrame({ entries: sinkData.frameCache, time });
+		if (!entry) return null;
+		const needed = this.cachedLongEdge({ sinkData, previewSize });
+		if (entry.longEdge < needed) return null;
+		this.frameCacheLru.delete(entry);
+		this.frameCacheLru.add(entry);
+		return {
+			canvas: entry.canvas,
+			timestamp: entry.timestamp,
+			duration: entry.duration,
+			sourceWidth: sinkData.sourceWidth,
+			sourceHeight: sinkData.sourceHeight,
+		};
+	}
+
+	private cachedLongEdge({
+		sinkData,
+		previewSize,
+	}: {
+		sinkData: VideoSinkData;
+		previewSize: PreviewFrameSize;
+	}): number {
+		const native = Math.max(sinkData.sourceWidth, sinkData.sourceHeight);
+		return Math.min(
+			native,
+			Math.ceil(
+				previewSize({
+					width: sinkData.sourceWidth,
+					height: sinkData.sourceHeight,
+				}),
+			),
+		);
+	}
+
+	private rememberFrame({
+		sinkData,
+		frame,
+		previewSize,
+	}: {
+		sinkData: VideoSinkData;
+		frame: WrappedCanvas;
+		previewSize: PreviewFrameSize;
+	}): void {
+		if (sinkData.sourceWidth === 0) {
+			sinkData.sourceWidth = frame.canvas.width;
+			sinkData.sourceHeight = frame.canvas.height;
+		}
+		const longEdge = this.cachedLongEdge({ sinkData, previewSize });
+		if (longEdge <= 0) return;
+		const entries = sinkData.frameCache;
+		const index = lowerBound({ entries, timestamp: frame.timestamp });
+		const existing = entries[index];
+		if (existing && existing.timestamp === frame.timestamp) {
+			if (existing.longEdge >= longEdge) {
+				this.frameCacheLru.delete(existing);
+				this.frameCacheLru.add(existing);
+				return;
+			}
+			this.dropCachedFrame({ entry: existing });
+		}
+
+		const native = Math.max(sinkData.sourceWidth, sinkData.sourceHeight);
+		const scale = longEdge / native;
+		const width = Math.max(1, Math.round(sinkData.sourceWidth * scale));
+		const height = Math.max(1, Math.round(sinkData.sourceHeight * scale));
+		const canvas = this.takePooledCanvas({ width, height });
+		const context = canvas.getContext("2d");
+		if (!context) return;
+		context.globalCompositeOperation = "copy";
+		context.drawImage(frame.canvas, 0, 0, width, height);
+		// Decoded frames are same-origin pixels; skip the upload taint probe.
+		markCanvasUploadable(canvas);
+
+		const entry: CachedFrame = {
+			sinkKey: sinkData.key,
+			timestamp: frame.timestamp,
+			duration: frame.duration,
+			canvas,
+			longEdge,
+			bytes: width * height * 4,
+		};
+		entries.splice(lowerBound({ entries, timestamp: entry.timestamp }), 0, entry);
+		this.frameCacheLru.add(entry);
+		this.frameCacheBytes += entry.bytes;
+		for (const oldest of this.frameCacheLru) {
+			if (this.frameCacheBytes <= PREVIEW_FRAME_CACHE_BYTES) break;
+			if (oldest === entry) break;
+			this.dropCachedFrame({ entry: oldest });
+		}
+	}
+
+	private dropCachedFrame({ entry }: { entry: CachedFrame }): void {
+		if (!this.frameCacheLru.delete(entry)) return;
+		this.frameCacheBytes -= entry.bytes;
+		const entries = this.sinks.get(entry.sinkKey)?.frameCache;
+		if (entries) {
+			const index = entries.indexOf(entry);
+			if (index !== -1) entries.splice(index, 1);
+		}
+		if (this.frameCanvasPool.length < PREVIEW_FRAME_CANVAS_POOL) {
+			this.frameCanvasPool.push(entry.canvas);
+		}
+	}
+
+	private takePooledCanvas({
+		width,
+		height,
+	}: {
+		width: number;
+		height: number;
+	}): OffscreenCanvas {
+		const index = this.frameCanvasPool.findIndex(
+			(canvas) => canvas.width === width && canvas.height === height,
+		);
+		if (index !== -1) {
+			return this.frameCanvasPool.splice(index, 1)[0];
+		}
+		return new OffscreenCanvas(width, height);
 	}
 
 	private isFrameValid({
@@ -317,12 +584,16 @@ export class VideoCache {
 		signal,
 		requestId,
 		perf,
+		walkFromKeyFrame = false,
+		previewSize,
 	}: {
 		sinkData: VideoSinkData;
 		time: number;
 		signal?: AbortSignal;
 		requestId: symbol;
 		perf: VideoCachePerfSpan | null;
+		walkFromKeyFrame?: boolean;
+		previewSize?: PreviewFrameSize;
 	}): Promise<WrappedCanvas | null> {
 		try {
 			if (perf) perf.path = "seek";
@@ -346,23 +617,52 @@ export class VideoCache {
 			}
 
 			sinkData.nextFrame = null;
+			// The decoder always restarts at the key frame, but converting and
+			// caching the whole GOP up front costs ~1ms of main thread per frame
+			// (a 5s GOP of two layers measured 390ms). Only the last
+			// BACKWARD_CACHE_WINDOW_S before the target is walked visibly.
+			const keyTime =
+				walkFromKeyFrame && previewSize
+					? await this.keyTimestampAt({ sinkData, time })
+					: null;
+			const startTime =
+				keyTime === null
+					? time
+					: Math.max(keyTime, time - BACKWARD_CACHE_WINDOW_S);
+			throwIfAborted(signal);
+			if (sinkData.latestRequestId !== requestId) return null;
 			const canvasesStartedAt = performance.now();
-			sinkData.iterator = sinkData.sink.canvases(time);
+			sinkData.iterator = sinkData.sink.canvases(startTime);
 			if (perf) perf.canvasesMs = performance.now() - canvasesStartedAt;
-			sinkData.lastTime = time;
+			sinkData.lastTime = startTime;
 			sinkData.prefetchRequestId = null;
 
 			// Fetch current frame
 			const iterator = sinkData.iterator;
 			if (!iterator) return null;
 			const firstFrameStartedAt = performance.now();
-			const { value: frame } = await iterator.next();
+			let { value: frame } = await iterator.next();
 			if (perf) perf.firstFrameMs = performance.now() - firstFrameStartedAt;
 			throwIfAborted(signal);
 			if (sinkData.latestRequestId !== requestId) return null;
 
+			// Walking from the key frame: cache every frame before the target.
+			while (
+				frame &&
+				previewSize &&
+				startTime < time &&
+				!this.isFrameValid({ frame, time }) &&
+				frame.timestamp < time
+			) {
+				this.rememberFrame({ sinkData, frame, previewSize });
+				({ value: frame } = await iterator.next());
+				throwIfAborted(signal);
+				if (sinkData.latestRequestId !== requestId) return null;
+			}
+
 			if (frame) {
 				sinkData.currentFrame = frame;
+				sinkData.lastTime = frame.timestamp;
 				return frame;
 			}
 		} catch (error) {
@@ -499,8 +799,13 @@ export class VideoCache {
 			});
 
 			this.sinks.set(mediaId, {
+				key: mediaId,
 				input,
 				sink,
+				packetSink: new EncodedPacketSink(videoTrack),
+				sourceWidth: 0,
+				sourceHeight: 0,
+				frameCache: [],
 				iterator: null,
 				currentFrame: null,
 				nextFrame: null,
@@ -527,6 +832,9 @@ export class VideoCache {
 	private clearSink({ key }: { key: string }): void {
 		const sinkData = this.sinks.get(key);
 		if (sinkData) {
+			for (const entry of [...sinkData.frameCache]) {
+				this.dropCachedFrame({ entry });
+			}
 			if (sinkData.iterator) {
 				void sinkData.iterator.return();
 			}
