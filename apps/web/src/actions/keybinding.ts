@@ -32,11 +32,33 @@ export function isKey(value: string): value is Key {
 	return KEY_SET.has(value);
 }
 
+const MODIFIER_KEYS: ReadonlySet<string> = new Set<ModifierKeys>([
+	"ctrl",
+	"alt",
+	"shift",
+	"ctrl+shift",
+	"alt+shift",
+	"ctrl+alt",
+	"ctrl+alt+shift",
+]);
+
 export type ModifierBasedShortcutKey = `${ModifierKeys}+${Key}`;
 // Singular keybindings (these will be disabled when an input-ish area has been focused)
 export type SingleCharacterShortcutKey = `${Key}`;
 
 export type ShortcutKey = ModifierBasedShortcutKey | SingleCharacterShortcutKey;
+
+/**
+ * Validates a persisted binding such as "ctrl+z" or "space" (keys may not
+ * contain "+", so the last "+" separates the key from its modifiers).
+ */
+export function isShortcutKey(value: string): value is ShortcutKey {
+	const separator = value.lastIndexOf("+");
+	const key = separator === -1 ? value : value.slice(separator + 1);
+	if (!KEY_SET.has(key)) return false;
+	if (separator === -1) return true;
+	return MODIFIER_KEYS.has(value.slice(0, separator));
+}
 
 export type KeybindingConfig = {
 	[key in ShortcutKey]?: TActionWithOptionalArgs;

@@ -180,3 +180,32 @@ function flush(): void {
 	counters.clear();
 	framesSinceFlush = 0;
 }
+
+// TEMP-VERIFY: read aggregated spans from the page (removed after measuring).
+declare global {
+	interface Window {
+		__dumpRenderPerf?: () => unknown;
+	}
+}
+if (typeof window !== "undefined") {
+	window.__dumpRenderPerf = () => {
+		const out: Record<string, { n: number; mean: number; p50: number; p95: number }> = {};
+		for (const [name, stats] of spans) {
+			if (stats.samples.length === 0) continue;
+			const sorted = [...stats.samples].sort((a, b) => a - b);
+			const at = (q: number) =>
+				sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
+			out[name] = {
+				n: sorted.length,
+				mean: +(sorted.reduce((acc, v) => acc + v, 0) / sorted.length).toFixed(3),
+				p50: +at(0.5).toFixed(3),
+				p95: +at(0.95).toFixed(3),
+			};
+		}
+		const counterOut: Record<string, number> = {};
+		for (const [name, stats] of counters) {
+			counterOut[name] = +(stats.total / Math.max(stats.frames, 1)).toFixed(2);
+		}
+		return { spans: out, perFrameCounters: counterOut };
+	};
+}

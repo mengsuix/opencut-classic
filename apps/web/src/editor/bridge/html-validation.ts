@@ -23,7 +23,8 @@ const HTML_EFFECT_FORBIDDEN: Array<[RegExp, string]> = [
 	],
 ];
 
-const GSAP_TWEEN_RE = /\.(?:to|from|fromTo)\s*\(([^)]*)\)/gs;
+// No `s` flag: `[^)]*` already spans newlines, and the target is ES2017.
+const GSAP_TWEEN_RE = /\.(?:to|from|fromTo)\s*\(([^)]*)\)/g;
 
 function gsapTweenBodies(html: string): string[] {
 	if (!/\bgsap\b/.test(html)) return [];

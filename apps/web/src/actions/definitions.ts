@@ -1,6 +1,6 @@
 import type { ShortcutKey } from "@/actions/keybinding";
 import { t } from "@/i18n";
-import type { TActionWithOptionalArgs } from "./types";
+import type { TActionWithArgs, TActionWithOptionalArgs } from "./types";
 
 export type TActionCategory =
 	| "playback"
@@ -250,6 +250,23 @@ const ACTION_DEFAULT_SHORTCUTS_BY_ACTION = new Map<
 	TAction,
 	readonly ShortcutKey[]
 >(ACTION_DEFAULT_SHORTCUTS);
+
+/** Actions whose arguments are required, so they cannot be bound bare. */
+const ACTIONS_REQUIRING_ARGS: ReadonlySet<string> = new Set<TActionWithArgs>([
+	"remove-media-asset",
+	"remove-media-assets",
+]);
+
+/** Validates a persisted binding target. */
+export function isActionWithOptionalArgs(
+	value: unknown,
+): value is TActionWithOptionalArgs {
+	return (
+		typeof value === "string" &&
+		value in ACTIONS &&
+		!ACTIONS_REQUIRING_ARGS.has(value)
+	);
+}
 
 export function getActionDefinition({
 	action,

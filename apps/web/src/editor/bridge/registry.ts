@@ -1,5 +1,6 @@
 import type { EditorCore } from "@/core";
 import {
+	mediaTime,
 	mediaTimeFromSeconds,
 	mediaTimeToSeconds,
 	minMediaTime,
@@ -1262,13 +1263,21 @@ function insertAndSelect(
 	return { selected, elements: getElementTimes(editor, selected) };
 }
 
+/** Element fields come back untyped from `findElement`; require a real time. */
+function readMediaTime({ value }: { value: unknown }): MediaTime {
+	if (typeof value !== "number" || !Number.isFinite(value)) {
+		throw new Error("Element is missing a numeric media time");
+	}
+	return mediaTime({ ticks: Math.round(value) });
+}
+
 function getElementTimes(editor: EditorCore, refs: BridgeElementRef[]) {
 	return refs.map(({ trackId, elementId }) => {
 		const element = findElement(editor, trackId, elementId);
 		return {
 			trackId, elementId,
-			startTime: toSeconds(element.startTime),
-			duration: toSeconds(element.duration),
+			startTime: toSeconds(readMediaTime({ value: element.startTime })),
+			duration: toSeconds(readMediaTime({ value: element.duration })),
 		};
 	});
 }
