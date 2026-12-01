@@ -14,15 +14,20 @@
  * canvas). Registering a canvas that later receives cross-origin pixels would
  * let a tainted upload reach wgpu and permanently break the compositor.
  */
-const uploadableCanvases = new WeakSet<OffscreenCanvas>();
+type ProbeableCanvas = OffscreenCanvas | HTMLCanvasElement;
 
-export function markCanvasUploadable(canvas: OffscreenCanvas): void {
+const uploadableCanvases = new WeakSet<ProbeableCanvas>();
+
+export function markCanvasUploadable(canvas: ProbeableCanvas): void {
 	uploadableCanvases.add(canvas);
 }
 
-export function isCanvasUploadable(canvas: OffscreenCanvas): boolean {
+export function isCanvasUploadable(canvas: ProbeableCanvas): boolean {
 	if (uploadableCanvases.has(canvas)) return true;
-	const context = canvas.getContext("2d");
+	const context =
+		canvas instanceof OffscreenCanvas
+			? canvas.getContext("2d")
+			: canvas.getContext("2d");
 	if (!context) return true;
 	try {
 		context.getImageData(0, 0, 1, 1);

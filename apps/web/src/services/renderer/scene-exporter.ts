@@ -5,6 +5,8 @@ import {
 	Mp4OutputFormat,
 	WebMOutputFormat,
 	BufferTarget,
+	StreamTarget,
+	type Target,
 	CanvasSource,
 	AudioBufferSource,
 	QUALITY_LOW,
@@ -17,7 +19,11 @@ import { mediaTimeToSeconds } from "opencut-wasm";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { frameRateToFloat } from "@/fps/utils";
 import type { RootNode } from "./nodes/root-node";
-import type { ExportFormat, ExportQuality } from "@/export";
+import {
+	getExportMimeType,
+	type ExportFormat,
+	type ExportQuality,
+} from "@/export";
 import { CanvasRenderer } from "./canvas-renderer";
 
 type ExportParams = {
@@ -39,10 +45,64 @@ const qualityMap = {
 
 export type SceneExporterEvents = {
 	progress: [progress: number];
-	complete: [buffer: ArrayBuffer];
+	complete: [blob: Blob];
 	error: [error: Error];
 	cancelled: [];
 };
+
+/** OPFS directory holding the most recent export while it is downloaded. */
+const EXPORT_DIRECTORY = "opencut-exports";
+
+type ExportSink = {
+	target: Target;
+	/** Typed Blob of the finished file (disk-backed when streamed to OPFS). */
+	finish: () => Promise<Blob | null>;
+	discard: () => Promise<void>;
+};
+
+/**
+ * Stream the encoded file to an OPFS file instead of accumulating it in
+ * memory: with a BufferTarget the whole video (and, for MP4's default
+ * in-memory fast start, every encoded sample) stays in RAM until finalize.
+ * Browsers without OPFS writable streams fall back to the in-memory target.
+ */
+async function createExportSink({
+	mimeType,
+}: {
+	mimeType: string;
+}): Promise<ExportSink> {
+	try {
+		const root = await navigator.storage.getDirectory();
+		// Only the latest export is kept; it was already handed to the download.
+		await root
+			.removeEntry(EXPORT_DIRECTORY, { recursive: true })
+			.catch(() => {});
+		const directory = await root.getDirectoryHandle(EXPORT_DIRECTORY, {
+			create: true,
+		});
+		const handle = await directory.getFileHandle(`export-${Date.now()}`, {
+			create: true,
+		});
+		const writable = await handle.createWritable();
+		return {
+			target: new StreamTarget(writable, { chunked: true }),
+			finish: async () => {
+				const file = await handle.getFile();
+				return file.slice(0, file.size, mimeType);
+			},
+			discard: () =>
+				directory.removeEntry(handle.name).catch(() => {}),
+		};
+	} catch {
+		const target = new BufferTarget();
+		return {
+			target,
+			finish: async () =>
+				target.buffer ? new Blob([target.buffer], { type: mimeType }) : null,
+			discard: async () => {},
+		};
+	}
+}
 
 export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	private renderer: CanvasRenderer;
@@ -79,11 +139,19 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		this.isCancelled = true;
 	}
 
-	async export({
+	async export(params: { rootNode: RootNode }): Promise<Blob | null> {
+		try {
+			return await this.exportFrames(params);
+		} finally {
+			this.renderer.dispose();
+		}
+	}
+
+	private async exportFrames({
 		rootNode,
 	}: {
 		rootNode: RootNode;
-	}): Promise<ArrayBuffer | null> {
+	}): Promise<Blob | null> {
 		const fps = this.renderer.fps;
 		const fpsFloat = frameRateToFloat(fps);
 		const ticksPerFrame = Math.round(
@@ -94,10 +162,45 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		const outputFormat =
 			this.format === "webm" ? new WebMOutputFormat() : new Mp4OutputFormat();
 
+		const sink = await createExportSink({
+			mimeType: getExportMimeType({ format: this.format }),
+		});
 		const output = new Output({
 			format: outputFormat,
-			target: new BufferTarget(),
+			target: sink.target,
 		});
+		try {
+			return await this.encode({
+				rootNode,
+				output,
+				sink,
+				frameCount,
+				ticksPerFrame,
+				fpsFloat,
+			});
+		} catch (error) {
+			// Close the stream so the OPFS file is not left locked.
+			await output.cancel().catch(() => {});
+			await sink.discard();
+			throw error;
+		}
+	}
+
+	private async encode({
+		rootNode,
+		output,
+		sink,
+		frameCount,
+		ticksPerFrame,
+		fpsFloat,
+	}: {
+		rootNode: RootNode;
+		output: Output;
+		sink: ExportSink;
+		frameCount: number;
+		ticksPerFrame: number;
+		fpsFloat: number;
+	}): Promise<Blob | null> {
 
 		const videoSource = new CanvasSource(this.renderer.getOutputCanvas(), {
 			codec: this.format === "webm" ? "vp9" : "avc",
@@ -137,6 +240,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		for (let i = 0; i < frameCount; i++) {
 			if (this.isCancelled) {
 				await output.cancel();
+				await sink.discard();
 				this.emit("cancelled");
 				return null;
 			}
@@ -151,6 +255,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 
 		if (this.isCancelled) {
 			await output.cancel();
+			await sink.discard();
 			this.emit("cancelled");
 			return null;
 		}
@@ -159,13 +264,13 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		await output.finalize();
 		this.emit("progress", 1);
 
-		const buffer = output.target.buffer;
-		if (!buffer) {
+		const blob = await sink.finish();
+		if (!blob) {
 			this.emit("error", new Error("Failed to export video"));
 			return null;
 		}
 
-		this.emit("complete", buffer);
-		return buffer;
+		this.emit("complete", blob);
+		return blob;
 	}
 }

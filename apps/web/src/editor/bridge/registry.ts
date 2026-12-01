@@ -35,6 +35,7 @@ import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
 import { buildScene } from "@/services/renderer/scene-builder";
 import type { AnyBaseNode } from "@/services/renderer/nodes/base-node";
 import { videoCache } from "@/services/video-cache/service";
+import { whenFontsSettled } from "@/fonts/google-fonts";
 import {
 	isAnimatedHtml,
 	isScriptedHtml,
@@ -1325,7 +1326,7 @@ async function prewarmVideoSinks({
 	time: number;
 }): Promise<void> {
 	for (const mediaId of collectVideoMediaIds(node)) {
-		if (!videoCache.hasSink({ mediaId })) {
+		if (!videoCache.hasSink({ mediaId, channel: "background" })) {
 			await renderer.render({ node, time });
 			return;
 		}
@@ -2961,17 +2962,14 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			// 走 project.export（而非直接 renderer.exportProject），
 			// 让 export.status / export.cancel 能看到这次导出
 			const result = await editor.project.export({ options });
-			if (!result.success || !result.buffer) {
+			if (!result.success || !result.blob) {
 				throw new Error(result.error ?? "Export failed");
 			}
 			const project = editor.project.getActive();
 			const safeName =
 				project.metadata.name.replace(/[<>:"/\\|?*]/g, "-").trim() ||
 				"export";
-			const blob = new Blob([result.buffer], {
-				type: `video/${options.format}`,
-			});
-			const objectUrl = URL.createObjectURL(blob);
+			const objectUrl = URL.createObjectURL(result.blob);
 			const anchor = document.createElement("a");
 			anchor.href = objectUrl;
 			anchor.download = `${safeName}.${options.format}`;
@@ -3696,12 +3694,14 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			const canvas = document.createElement("canvas");
 			canvas.width = canvasSize.width;
 			canvas.height = canvasSize.height;
+			await whenFontsSettled();
 			await prewarmVideoSinks({ renderer, node: renderTree, time: renderTime });
 			await renderer.renderToCanvas({
 				node: renderTree,
 				time: renderTime,
 				targetCanvas: canvas,
 			});
+			renderer.dispose();
 
 			// 框选区域裁切：保留原生像素，让模型看清整帧降采样后会糊掉的细节
 			const rect = parseCanvasRectArg(args.rect);
@@ -3828,6 +3828,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				Math.round((cellWidth * canvasSize.height) / canvasSize.width),
 			);
 
+			await whenFontsSettled();
 			if (times.length > 0) {
 				await prewarmVideoSinks({
 					renderer,
@@ -3858,6 +3859,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 					signature: buildGraySignature({ source: cell }),
 				});
 			}
+			renderer.dispose();
 
 			const kept = dedupeSequenceFrames({ sampled, dedupe });
 			const sheet = buildContactSheet({ frames: kept, cellWidth, cellHeight });

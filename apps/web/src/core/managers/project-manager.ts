@@ -35,6 +35,9 @@ import type { MediaAsset } from "@/media/types";
 /** Stable empty reference so subscription snapshots don't churn. */
 const EMPTY_HTML_PRESETS: HtmlPreset[] = [];
 
+/** Minimum gap between export progress notifications (see `export`). */
+const EXPORT_PROGRESS_NOTIFY_INTERVAL_MS = 100;
+
 export interface MigrationState {
 	isMigrating: boolean;
 	fromVersion: number | null;
@@ -208,7 +211,9 @@ export class ProjectManager {
 
 			await this.editor.media.loadProjectMedia({ projectId: id });
 
-			await loadFonts({
+			// Web fonts come from a CDN; don't hold the editor on them. The preview
+			// redraws once they land, and final-image paths await them separately.
+			const fontsLoaded = loadFonts({
 				families: [
 					...new Set(
 						(project.scenes ?? []).flatMap((scene) =>
@@ -216,17 +221,20 @@ export class ProjectManager {
 						),
 					),
 				],
-			});
+			}).then(() => this.editor.renderer.invalidate());
 
 			if (!project.metadata.thumbnail) {
-				try {
-					const didUpdateThumbnail = await this.updateThumbnailFromTimeline();
-					if (didUpdateThumbnail) {
-						await this.saveCurrentProject();
+				void fontsLoaded.then(async () => {
+					if (this.active?.metadata.id !== id) return;
+					try {
+						const didUpdateThumbnail = await this.updateThumbnailFromTimeline();
+						if (didUpdateThumbnail && this.active?.metadata.id === id) {
+							await this.saveCurrentProject();
+						}
+					} catch (error) {
+						console.error("Failed to generate project thumbnail:", error);
 					}
-				} catch (error) {
-					console.error("Failed to generate project thumbnail:", error);
-				}
+				});
 			}
 			this.projectReady = true;
 		} catch (error) {
@@ -271,11 +279,20 @@ export class ProjectManager {
 		this.exportState = { isExporting: true, progress: 0, result: null };
 		this.notify();
 
+		// Progress arrives once per encoded frame. Notifying on every one of them
+		// re-evaluates every `useEditor` selector on the main thread while the
+		// export loop is also decoding and compositing there, so coalesce to a
+		// UI-rate update — the progress bar cannot show more than this anyway.
+		let lastProgressNotify = 0;
 		const result = await this.editor.renderer.exportProject({
 			options,
 			onProgress: ({ progress }) => {
 				this.exportState = { ...this.exportState, progress };
-				this.notify();
+				const now = performance.now();
+				if (now - lastProgressNotify >= EXPORT_PROGRESS_NOTIFY_INTERVAL_MS) {
+					lastProgressNotify = now;
+					this.notify();
+				}
 			},
 			onCancel: () => this.exportCancelRequested,
 		});
@@ -766,6 +783,7 @@ export class ProjectManager {
 			time: 0,
 			targetCanvas: tempCanvas,
 		});
+		renderer.dispose();
 
 		const thumbnailDataUrl = tempCanvas.toDataURL("image/png");
 

@@ -475,6 +475,7 @@ impl Compositor {
         }
 
         context.queue().submit([encoder.finish()]);
+        context.release_uploaded_bitmaps();
         Ok(scene)
     }
 
@@ -538,6 +539,7 @@ impl Compositor {
             "compositor-present-pass",
         );
         context.queue().submit([encoder.finish()]);
+        context.release_uploaded_bitmaps();
         surface_texture.present();
         Ok(())
     }

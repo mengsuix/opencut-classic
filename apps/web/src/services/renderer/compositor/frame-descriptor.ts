@@ -29,6 +29,7 @@ import type {
 	TextureUploadDescriptor,
 } from "./types";
 import { DEFAULT_GRAPHIC_SOURCE_SIZE } from "@/graphics";
+import { getFontRevision } from "@/fonts/google-fonts";
 import { renderCode } from "../code-render-runtime";
 import { wasmCompositor } from "./wasm-compositor";
 
@@ -64,7 +65,9 @@ export async function buildFrameDescriptor({
 	await collectNode({
 		node,
 		renderer,
-		path: "root",
+		// Texture ids derive from this path; rooting it at the renderer keeps
+		// renderers that share the compositor from colliding on ids.
+		path: renderer.textureOwner,
 		items,
 		textures,
 		signal,
@@ -392,7 +395,11 @@ function presentNodeSnapshot({
 		width: renderer.width,
 		height: renderer.height,
 	});
-	wasmCompositor.syncTextures(snapshot.textures);
+	wasmCompositor.syncTextures({
+		owner: renderer.textureOwner,
+		interactive: renderer.priority === "interactive",
+		textures: snapshot.textures,
+	});
 	wasmCompositor.render(snapshot.frame);
 }
 
@@ -476,6 +483,17 @@ async function collectVisualSourceNode({
 	// 不带哈希，保持 identity 快路径。
 	const sourceTimestamp = (node.resolved as { sourceTimestamp?: number })
 		.sourceTimestamp;
+	const transform = computeVisualTransform({
+		renderer,
+		resolved: node.resolved,
+		sourceWidth,
+		sourceHeight,
+		pixelExact: node.params.pixelExact,
+	});
+	const maxUploadSize =
+		node instanceof VideoNode || node instanceof ImageNode
+			? previewUploadCap({ renderer, transform })
+			: undefined;
 	textures.set(textureId, {
 		kind: "external",
 		id: textureId,
@@ -485,14 +503,7 @@ async function collectVisualSourceNode({
 		...(typeof sourceTimestamp === "number"
 			? { contentHash: `video:${sourceTimestamp.toFixed(4)}` }
 			: {}),
-	});
-
-	const transform = computeVisualTransform({
-		renderer,
-		resolved: node.resolved,
-		sourceWidth,
-		sourceHeight,
-		pixelExact: node.params.pixelExact,
+		...(maxUploadSize ? { maxUploadSize } : {}),
 	});
 	const { mask, strokeLayer } = buildMaskArtifacts({
 		node,
@@ -539,7 +550,7 @@ function collectTextNode({
 	// plain data we can stringify cheaply; the resolved measured layout is the
 	// expensive part of text setup, so stringifying it here is orders of
 	// magnitude cheaper than re-rasterizing when nothing changed.
-	const contentHash = `text:${width}x${height}:${JSON.stringify({
+	const contentHash = `text:${width}x${height}:f${getFontRevision()}:${JSON.stringify({
 		params: node.params,
 		resolved: node.resolved,
 	})}`;
@@ -594,6 +605,32 @@ function computeVisualTransform({
 		flipX: scaledWidth < 0,
 		flipY: scaledHeight < 0,
 	};
+}
+
+/** Upload caps snap to this step so animated scale doesn't reallocate the
+ * GPU texture every frame (wgpu only reuses a texture of identical size). */
+const PREVIEW_UPLOAD_BUCKET_PX = 256;
+
+/**
+ * Long-edge texture size actually visible on screen for a layer drawn at
+ * `transform`, or undefined when the preview shows at least 1:1 (or this is
+ * not a preview render). Only lowers the sampled texture resolution — layout,
+ * effects and masks still run at canvas resolution.
+ */
+function previewUploadCap({
+	renderer,
+	transform,
+}: {
+	renderer: CanvasRenderer;
+	transform: QuadTransformDescriptor;
+}): number | undefined {
+	const scale = renderer.displayScale;
+	if (!scale || scale >= 1) return undefined;
+	const onScreen = Math.max(transform.width, transform.height) * scale;
+	return Math.max(
+		PREVIEW_UPLOAD_BUCKET_PX,
+		Math.ceil(onScreen / PREVIEW_UPLOAD_BUCKET_PX) * PREVIEW_UPLOAD_BUCKET_PX,
+	);
 }
 
 function fullCanvasTransform(

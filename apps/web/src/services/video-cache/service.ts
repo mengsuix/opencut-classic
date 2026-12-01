@@ -64,6 +64,26 @@ function throwIfAborted(signal?: AbortSignal): void {
 	throw signal.reason ?? new DOMException("Video seek aborted", "AbortError");
 }
 
+/**
+ * Decoders are stateful (one forward iterator per sink), so two consumers
+ * reading the same media at different times force a seek on every request.
+ * The interactive preview gets its own decoder; everything else (export,
+ * snapshots, thumbnails, agent captures) shares a background one, so an export
+ * running alongside playback no longer thrashes the preview's decode position.
+ */
+export type VideoDecodeChannel = "preview" | "background";
+const VIDEO_DECODE_CHANNELS: VideoDecodeChannel[] = ["preview", "background"];
+
+function sinkKey({
+	mediaId,
+	channel,
+}: {
+	mediaId: string;
+	channel: VideoDecodeChannel;
+}): string {
+	return channel === "preview" ? mediaId : `${mediaId}::${channel}`;
+}
+
 export class VideoCache {
 	private sinks = new Map<string, VideoSinkData>();
 	private initPromises = new Map<string, Promise<void>>();
@@ -76,6 +96,7 @@ export class VideoCache {
 		signal,
 		prefetch = true,
 		requestId,
+		channel = "preview",
 	}: {
 		mediaId: string;
 		file: File;
@@ -83,12 +104,15 @@ export class VideoCache {
 		signal?: AbortSignal;
 		prefetch?: boolean;
 		requestId: symbol;
+		/** Which decoder to use; see `VideoDecodeChannel`. */
+		channel?: VideoDecodeChannel;
 	}): Promise<WrappedCanvas | null> {
 		const perf = createPerfSpan({ mediaId, time });
-		await this.ensureSink({ mediaId, file });
+		const key = sinkKey({ mediaId, channel });
+		await this.ensureSink({ mediaId: key, file });
 		throwIfAborted(signal);
 
-		const sinkData = this.sinks.get(mediaId);
+		const sinkData = this.sinks.get(key);
 		if (!sinkData) return null;
 
 		sinkData.latestRequestId = requestId;
@@ -108,7 +132,7 @@ export class VideoCache {
 		};
 		signal?.addEventListener("abort", cancelPendingDecode, { once: true });
 
-		const previous = this.frameChain.get(mediaId) ?? Promise.resolve();
+		const previous = this.frameChain.get(key) ?? Promise.resolve();
 		const current = previous.then(async () => {
 			if (perf) perf.queueMs = performance.now() - perf.startedAt;
 			throwIfAborted(signal);
@@ -135,7 +159,7 @@ export class VideoCache {
 			}
 		});
 		this.frameChain.set(
-			mediaId,
+			key,
 			current.catch(() => {}),
 		);
 
@@ -495,29 +519,41 @@ export class VideoCache {
 	}
 
 	clearVideo({ mediaId }: { mediaId: string }): void {
-		const sinkData = this.sinks.get(mediaId);
+		for (const channel of VIDEO_DECODE_CHANNELS) {
+			this.clearSink({ key: sinkKey({ mediaId, channel }) });
+		}
+	}
+
+	private clearSink({ key }: { key: string }): void {
+		const sinkData = this.sinks.get(key);
 		if (sinkData) {
 			if (sinkData.iterator) {
 				void sinkData.iterator.return();
 			}
 
 			sinkData.input.dispose();
-			this.sinks.delete(mediaId);
+			this.sinks.delete(key);
 		}
 
-		this.initPromises.delete(mediaId);
-		this.frameChain.delete(mediaId);
+		this.initPromises.delete(key);
+		this.frameChain.delete(key);
 	}
 
 	clearAll(): void {
-		for (const [mediaId] of this.sinks) {
-			this.clearVideo({ mediaId });
+		for (const key of [...this.sinks.keys()]) {
+			this.clearSink({ key });
 		}
 	}
 
-	/** 该素材的解码 sink 是否已初始化（容器已解析、解码器已建立）。 */
-	hasSink({ mediaId }: { mediaId: string }): boolean {
-		return this.sinks.has(mediaId);
+	/** 该素材在指定通道的解码 sink 是否已初始化（容器已解析、解码器已建立）。 */
+	hasSink({
+		mediaId,
+		channel = "preview",
+	}: {
+		mediaId: string;
+		channel?: VideoDecodeChannel;
+	}): boolean {
+		return this.sinks.has(sinkKey({ mediaId, channel }));
 	}
 
 	getStats() {

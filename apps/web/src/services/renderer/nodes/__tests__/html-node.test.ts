@@ -137,6 +137,32 @@ describe.skipIf(!browser)("HTML renderer in Chromium", () => {
 		expect(result).toEqual(Array.from({ length: 4 }, () => [255, 0, 0, 255]));
 	}, 15_000);
 
+	test("times outside every animation's active window reuse one raster", async () => {
+		const html = movingHtml.replace("1s linear both", "1s linear 0.5s both");
+		const result = await evaluate(`
+			const args = {html:${JSON.stringify(html)},params:{},width:160,height:60};
+			const before = [await loadHtmlSource({...args,seconds:0}), await loadHtmlSource({...args,seconds:0.4})];
+			const after = [await loadHtmlSource({...args,seconds:1.5}), await loadHtmlSource({...args,seconds:3}), await loadHtmlSource({...args,seconds:9})];
+			const mid = await loadHtmlSource({...args,seconds:1});
+			return {
+				beforeShared: before[0] === before[1],
+				afterShared: after.every((frame) => frame === after[0]),
+				midDistinct: mid !== after[0] && mid !== before[0],
+				start: pixel(before[0], 5, 5),
+				end: pixel(after[1], 105, 5),
+				mid: pixel(mid, 55, 5),
+			};
+		`);
+		expect(result).toEqual({
+			beforeShared: true,
+			afterShared: true,
+			midDistinct: true,
+			start: [255, 0, 0, 255],
+			end: [255, 0, 0, 255],
+			mid: [255, 0, 0, 255],
+		});
+	}, 15_000);
+
 	test("authored important animation declarations cannot override timeline seeking", async () => {
 		const html = movingHtml
 			.replace("animation:move 1s linear both;", "animation:move 1s linear both !important;")
@@ -232,4 +258,20 @@ describe.skipIf(!browser)("HTML renderer in Chromium", () => {
 		`);
 		expect(result).toEqual({ first: null, last: { width: 1920, height: 1080 } });
 	}, 30_000);
+	test("scripted HTML with unchanged markup reuses the raster across times", async () => {
+		const html = `<div id="box" style="position:absolute;width:20px;height:20px;background:red"></div><script>window.__timelines={main:{seek:function(t){document.getElementById('box').style.transform='translateX('+(Math.min(t,1)*80)+'px)';}}};</script>`;
+		const result = await evaluate(`
+			const args = {html:${JSON.stringify(html)},params:{},width:200,height:40};
+			const settledA = await loadHtmlSource({...args,seconds:2});
+			const settledB = await loadHtmlSource({...args,seconds:5});
+			const moving = await loadHtmlSource({...args,seconds:0.5});
+			return {shared: settledA === settledB, movingDistinct: moving !== settledA, end: pixel(settledB, 85, 5), mid: pixel(moving, 45, 5)};
+		`);
+		expect(result).toEqual({
+			shared: true,
+			movingDistinct: true,
+			end: [255, 0, 0, 255],
+			mid: [255, 0, 0, 255],
+		});
+	}, 15_000);
 });

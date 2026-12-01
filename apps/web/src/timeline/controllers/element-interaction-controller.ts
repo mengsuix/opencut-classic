@@ -155,6 +155,31 @@ type Session =
 
 const IDLE_VIEW: ElementDragView = { kind: "idle" };
 
+/**
+ * The drag view as seen by a subtree containing `elementIds`. The live view
+ * changes on every pointer move; only dragged members and ripple-pushed
+ * followers render differently mid-drag, so every other track/element gets the
+ * stable idle view and its memoized render is skipped.
+ */
+export function scopeDragView({
+	dragView,
+	elementIds,
+}: {
+	dragView: ElementDragView;
+	elementIds: Iterable<string>;
+}): ElementDragView {
+	if (dragView.kind !== "dragging") return dragView;
+	for (const id of elementIds) {
+		if (
+			dragView.memberTimeOffsets.has(id) ||
+			dragView.previewTimeOffsets.has(id)
+		) {
+			return dragView;
+		}
+	}
+	return IDLE_VIEW;
+}
+
 // --- Pure helpers ---
 
 function pixelToClickOffsetTime({

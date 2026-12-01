@@ -287,6 +287,25 @@ describe("CanvasRenderer shared compositor snapshots", () => {
 		expect(presents).toEqual([1, 2, 3]);
 	});
 
+	test("an interactive render runs before queued background renders", async () => {
+		const gate = deferred();
+		resolveHook = async ({ node }) => {
+			node.resolved = { frameId: node.params.frameId };
+			if (node.params.frameId === 1) await gate.promise;
+		};
+		const background = renderer();
+		const preview = new (await import("../canvas-renderer")).CanvasRenderer({
+			width: 100, height: 50, fps: { numerator: 30, denominator: 1 }, priority: "interactive",
+		});
+		const pending = [1, 2, 3].map((frameId) => background.render({
+			node: new BaseNode({ frameId }), time: frameId,
+		}));
+		pending.push(preview.render({ node: new BaseNode({ frameId: 9 }), time: 9 }));
+		gate.resolve();
+		await Promise.all(pending);
+		expect(presents).toEqual([1, 9, 2, 3]);
+	});
+
 	test("a shared render tree keeps each request's resolved time through build", async () => {
 		resolveHook = async ({ node, time }) => {
 			node.resolved = { frameId: time };

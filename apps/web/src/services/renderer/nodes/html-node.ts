@@ -232,8 +232,52 @@ interface AnimatedTarget {
 }
 
 interface AnimatedHtmlTemplate {
-	bodyHtml: string;
+	/** URI-encoded prepared body: encoded once, reused by every frame. */
+	encodedBody: string;
 	targets: AnimatedTarget[];
+	/**
+	 * Earliest start / latest end (seconds) over every CSS animation in the
+	 * document. Outside this window nothing animates, so every time maps to
+	 * one canonical frame (see `canonicalSeekSeconds`).
+	 */
+	activeStart: number;
+	activeEnd: number;
+}
+
+/**
+ * Collapse times at which the document cannot change onto one representative
+ * time, so a 4s hold after a 0.5s entrance reuses a single raster (and GPU
+ * texture) instead of re-rasterizing the whole document every frame.
+ */
+function canonicalSeekSeconds({
+	template,
+	seconds,
+}: {
+	template: AnimatedHtmlTemplate;
+	seconds: number;
+}): number {
+	if (seconds < template.activeStart) return template.activeStart - 1;
+	if (seconds >= template.activeEnd) return template.activeEnd + 0.001;
+	return seconds;
+}
+
+/** Active interval [start, end) of each animation in a computed style. */
+function animationWindows(style: CSSStyleDeclaration): Array<[number, number]> {
+	const names = style.animationName.split(",").map((name) => name.trim());
+	const delays = parseCssTimeList(style.animationDelay);
+	const durations = parseCssTimeList(style.animationDuration);
+	const iterations = style.animationIterationCount
+		.split(",")
+		.map((part) => part.trim());
+	return names.flatMap((name, i): Array<[number, number]> => {
+		if (name === "none" || name === "") return [];
+		const start = delays[i % delays.length] ?? 0;
+		const duration = durations[i % durations.length] ?? 0;
+		const count = iterations[i % iterations.length] ?? "1";
+		const repeat = count === "infinite" ? Infinity : Number.parseFloat(count);
+		const span = duration * (Number.isFinite(repeat) ? Math.max(repeat, 0) : Infinity);
+		return [[start, start + (Number.isNaN(span) ? 0 : span)]];
+	});
 }
 
 const animatedTemplateCache = new Map<string, Promise<AnimatedHtmlTemplate>>();
@@ -287,10 +331,16 @@ async function extractAnimatedTargets({
 		const view = iframe.contentWindow;
 		if (!doc?.body.firstElementChild || !view) throw new Error("HTML animation probe unavailable");
 		const targets: AnimatedTarget[] = [];
+		let activeStart = Infinity;
+		let activeEnd = -Infinity;
 		for (const element of Array.from(doc.querySelectorAll<HTMLElement>(`[${ANIM_INDEX_ATTR}]`))) {
 			const index = element.getAttribute(ANIM_INDEX_ATTR) ?? "";
 			for (const pseudo of ["::before", "::after", ""] as const) {
 				const style = view.getComputedStyle(element, pseudo || null);
+				for (const [start, end] of animationWindows(style)) {
+					activeStart = Math.min(activeStart, start);
+					activeEnd = Math.max(activeEnd, end);
+				}
 				const names = style.animationName.split(",").map((name) => name.trim());
 				if (names.every((name) => name === "none" || name === "")) continue;
 				const authored = parseCssTimeList(style.animationDelay);
@@ -303,7 +353,15 @@ async function extractAnimatedTargets({
 				}
 			}
 		}
-		return { bodyHtml: new XMLSerializer().serializeToString(doc.body.firstElementChild), targets };
+		return {
+			encodedBody: encodeURIComponent(
+				new XMLSerializer().serializeToString(doc.body.firstElementChild),
+			),
+			targets,
+			// No animation found: every time is equivalent.
+			activeStart: Number.isFinite(activeStart) ? activeStart : 0,
+			activeEnd: activeEnd === -Infinity ? 0 : activeEnd,
+		};
 	} finally {
 		clearTimeout(timeout!);
 		iframe.remove();
@@ -404,32 +462,36 @@ function loadAnimatedHtmlFrame({
 	height: number;
 	seconds: number;
 }): Promise<CachedHtmlSource> {
-	const key = `${htmlCacheKey({ html, params, width, height })}#${seconds}`;
-	const cached = animatedFrameCache.get(key);
-	if (cached) {
-		animatedFrameCache.delete(key);
-		animatedFrameCache.set(key, cached);
-		return cached;
-	}
-	const promise = loadAnimatedTemplate({ html, params, width, height }).then(
-		async ({ bodyHtml, targets }) => {
-			const canvas = await drawHtmlToCanvas({
-				bodyHtml: buildSeekStyle({ targets, seconds }) + bodyHtml,
+	const rasterKey = htmlCacheKey({ html, params, width, height });
+	return loadAnimatedTemplate({ html, params, width, height }).then(
+		(template) => {
+			const frameSeconds = canonicalSeekSeconds({ template, seconds });
+			const key = `${rasterKey}#${frameSeconds}`;
+			const cached = animatedFrameCache.get(key);
+			if (cached) {
+				animatedFrameCache.delete(key);
+				animatedFrameCache.set(key, cached);
+				return cached;
+			}
+			const promise = drawHtmlToCanvas({
+				encodedBody:
+					encodeURIComponent(
+						buildSeekStyle({ targets: template.targets, seconds: frameSeconds }),
+					) + template.encodedBody,
 				width,
 				height,
+			}).then((canvas) => ({ source: canvas, width, height }));
+			promise.catch(() => {
+				if (animatedFrameCache.get(key) === promise) {
+					animatedFrameCache.delete(key);
+					animatedFramePixelTotal -= animatedFramePixels.get(key) ?? 0;
+					animatedFramePixels.delete(key);
+				}
 			});
-			return { source: canvas, width, height };
+			rememberAnimatedFrame(key, promise, width * height);
+			return promise;
 		},
 	);
-	promise.catch(() => {
-		if (animatedFrameCache.get(key) === promise) {
-			animatedFrameCache.delete(key);
-			animatedFramePixelTotal -= animatedFramePixels.get(key) ?? 0;
-			animatedFramePixels.delete(key);
-		}
-	});
-	rememberAnimatedFrame(key, promise, width * height);
-	return promise;
 }
 
 /**
@@ -468,6 +530,10 @@ function loadScriptedSrcdoc({
 	return srcdoc;
 }
 
+/** Scripted rasters keyed by serialized markup, for content-level reuse. */
+const SCRIPTED_CONTENT_CACHE_SIZE = 16;
+const scriptedContentCache = new Map<string, Promise<CachedHtmlSource>>();
+
 /**
  * One frame of a scripted HTML element: seek the sandboxed runtime, then
  * rasterize the serialized DOM through the shared path. CSS animation seek
@@ -504,12 +570,34 @@ function loadScriptedHtmlFrame({
 			height,
 		});
 		const frame = await runtime.seek(seconds);
-		const canvas = await drawHtmlToCanvas({
-			bodyHtml: buildSeekStyle({ targets: frame.pseudoTargets, seconds }) + frame.serialized,
+		// Without frozen CSS animations the seek time only reaches the output
+		// through the serialized DOM, so identical markup (a finished or not yet
+		// started GSAP timeline) reuses the previous raster and GPU texture.
+		const timeDependent =
+			frame.pseudoTargets.length > 0 ||
+			frame.serialized.includes("--opencut-html-time");
+		const contentKey = timeDependent
+			? null
+			: `${rasterKey}|${frame.serialized}`;
+		const reused = contentKey ? scriptedContentCache.get(contentKey) : undefined;
+		if (reused) return reused;
+		const raster = drawHtmlToCanvas({
+			encodedBody: encodeURIComponent(
+				buildSeekStyle({ targets: frame.pseudoTargets, seconds }) +
+					frame.serialized,
+			),
 			width,
 			height,
-		});
-		return { source: canvas, width, height };
+		}).then((canvas) => ({ source: canvas, width, height }));
+		if (contentKey) {
+			scriptedContentCache.set(contentKey, raster);
+			raster.catch(() => scriptedContentCache.delete(contentKey));
+			if (scriptedContentCache.size > SCRIPTED_CONTENT_CACHE_SIZE) {
+				const oldest = scriptedContentCache.keys().next().value;
+				if (oldest !== undefined) scriptedContentCache.delete(oldest);
+			}
+		}
+		return raster;
 	})();
 	promise.catch(() => {
 		if (animatedFrameCache.get(key) === promise) {
@@ -587,7 +675,7 @@ async function rasterizeHtml({
 	height: number;
 }): Promise<CachedHtmlSource> {
 	const canvas = await drawHtmlToCanvas({
-		bodyHtml: prepareHtml({ html, params }),
+		encodedBody: encodeURIComponent(prepareHtml({ html, params })),
 		width,
 		height,
 	});
@@ -626,28 +714,30 @@ async function rasterizeHtml({
 	return { source: cropped, width: bounds.width, height: bounds.height };
 }
 
+/**
+ * `encodedBody` is already URI-encoded so callers can reuse the (large) encoded
+ * document across frames; percent-encoding is per character, so encoded parts
+ * concatenate into the encoding of the concatenation.
+ */
 async function drawHtmlToCanvas({
-	bodyHtml,
+	encodedBody,
 	width,
 	height,
 }: {
-	bodyHtml: string;
+	encodedBody: string;
 	width: number;
 	height: number;
 }): Promise<OffscreenCanvas> {
-	const svg = [
-		`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">`,
-		`<foreignObject width="100%" height="100%">`,
-		bodyHtml,
-		`</foreignObject>`,
-		`</svg>`,
-	].join("");
+	const svgOpen = encodeURIComponent(
+		`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">`,
+	);
+	const svgClose = encodeURIComponent("</foreignObject></svg>");
 
 	// A blob: URL makes Chrome treat the SVG image as cross-origin: drawing it
 	// taints the canvas, so WebGPU refuses the upload (SecurityError) and wgpu's
 	// unwrap panics, which permanently wedges the compositor. A data: URL keeps
 	// the canvas origin-clean and uploads fine.
-	const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+	const url = `data:image/svg+xml;charset=utf-8,${svgOpen}${encodedBody}${svgClose}`;
 
 	const image = new Image();
 	image.decoding = "sync";

@@ -75,3 +75,59 @@ export function useEditor<T>(
 		getSnapshot,
 	);
 }
+
+/**
+ * Like `useEditor(selector)`, but only wakes up when one of the `watch`
+ * managers notifies. `useEditor` subscribes to every manager, so any timeline
+ * edit or export progress tick re-runs every selector; hot components that
+ * read a single manager use this instead.
+ */
+export function useEditorWatch<T>({
+	watch,
+	selector,
+}: {
+	watch: ReadonlyArray<"playback" | "timeline" | "scenes" | "project">;
+	selector: (editor: EditorCore) => T;
+}): T {
+	const editor = useMemo(() => EditorCore.getInstance(), []);
+	const snapshotCacheRef = useRef<{ value: T } | null>(null);
+	// Inline array literals change identity every render; key on content.
+	const watchKey = watch.join(",");
+
+	const subscribe = useCallback(
+		(onChange: () => void) => {
+			const unsubscribers = watchKey
+				.split(",")
+				.map((key) => {
+					switch (key) {
+						case "playback":
+							return editor.playback.subscribe(onChange);
+						case "timeline":
+							return editor.timeline.subscribe(onChange);
+						case "scenes":
+							return editor.scenes.subscribe(onChange);
+						default:
+							return editor.project.subscribe(onChange);
+					}
+				});
+			return () => {
+				unsubscribers.forEach((unsubscribe) => {
+					unsubscribe();
+				});
+			};
+		},
+		[editor, watchKey],
+	);
+
+	const getSnapshot = useCallback((): T => {
+		const next = selector(editor);
+		const cached = snapshotCacheRef.current;
+		if (cached && isShallowEqual({ a: cached.value, b: next })) {
+			return cached.value;
+		}
+		snapshotCacheRef.current = { value: next };
+		return next;
+	}, [editor, selector]);
+
+	return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}

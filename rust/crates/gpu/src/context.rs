@@ -55,6 +55,15 @@ pub struct GpuContext {
     gl_canvas: Option<web_sys::HtmlCanvasElement>,
     #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
     gl_surface: RefCell<Option<CachedCanvasSurface>>,
+    /// WebGL upload staging canvas: sources are copied into it on the GPU and
+    /// transferred out as an ImageBitmap (see `write_offscreen_canvas_to_texture`).
+    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    gl_upload_canvas: RefCell<Option<web_sys::OffscreenCanvas>>,
+    /// Bitmaps handed to WebGL uploads. wgpu records those uploads as pending
+    /// writes that only execute at the next queue submit, so the bitmaps must
+    /// stay alive until then; `release_uploaded_bitmaps` closes them.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    gl_pending_bitmaps: RefCell<Vec<web_sys::ImageBitmap>>,
 }
 
 impl GpuContext {
@@ -183,6 +192,10 @@ impl GpuContext {
             gl_canvas,
             #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
             gl_surface: RefCell::new(None),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+            gl_upload_canvas: RefCell::new(None),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+            gl_pending_bitmaps: RefCell::new(Vec::new()),
         })
     }
 
@@ -564,39 +577,26 @@ impl GpuContext {
                 },
             );
         } else {
-            let ctx: web_sys::OffscreenCanvasRenderingContext2d = canvas
-                .get_context("2d")
-                .ok()
-                .flatten()
-                .expect("Failed to get 2d context for texture import")
-                .unchecked_into();
-            let image_data = ctx
-                .get_image_data(0.0, 0.0, width as f64, height as f64)
-                .expect("Failed to read pixel data from canvas");
-            let rgba_bytes = image_data.data();
-
-            let pixel_bytes = if self.texture_format == wgpu::TextureFormat::Bgra8Unorm {
-                let mut bytes = rgba_bytes.to_vec();
-                for pixel in bytes.chunks_exact_mut(4) {
-                    pixel.swap(0, 2);
-                }
-                bytes
-            } else {
-                rgba_bytes.to_vec()
-            };
-
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
+            // WebGL cannot take an OffscreenCanvas as an external image source.
+            // Reading its pixels back (getImageData) stalls on the GPU and
+            // copies the whole frame through wasm memory for every video layer
+            // on every frame. Instead copy it into a staging canvas on the GPU
+            // and transfer that out as an ImageBitmap, which WebGL uploads
+            // GPU-to-GPU via texImage2D.
+            let bitmap = self.stage_canvas_bitmap(canvas, width, height);
+            self.queue.copy_external_image_to_texture(
+                &wgpu::CopyExternalImageSourceInfo {
+                    source: wgpu::ExternalImageSource::ImageBitmap(bitmap.clone()),
+                    origin: wgpu::Origin2d::ZERO,
+                    flip_y: false,
+                },
+                wgpu::CopyExternalImageDestInfo {
                     texture,
                     mip_level: 0,
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
-                },
-                &pixel_bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(width * 4),
-                    rows_per_image: Some(height),
+                    color_space: wgpu::PredefinedColorSpace::Srgb,
+                    premultiplied_alpha: false,
                 },
                 wgpu::Extent3d {
                     width,
@@ -604,6 +604,56 @@ impl GpuContext {
                     depth_or_array_layers: 1,
                 },
             );
+            self.gl_pending_bitmaps.borrow_mut().push(bitmap);
+        }
+    }
+
+    /// Copy `canvas` into the reusable staging canvas (GPU-side drawImage) and
+    /// transfer the result out as an ImageBitmap without a pixel readback.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    fn stage_canvas_bitmap(
+        &self,
+        canvas: &wgpu::web_sys::OffscreenCanvas,
+        width: u32,
+        height: u32,
+    ) -> web_sys::ImageBitmap {
+        let mut slot = self.gl_upload_canvas.borrow_mut();
+        let staging = match slot.as_ref() {
+            Some(existing) => existing.clone(),
+            None => {
+                let created = web_sys::OffscreenCanvas::new(width, height)
+                    .expect("Failed to create WebGL upload staging canvas");
+                *slot = Some(created.clone());
+                created
+            }
+        };
+        if staging.width() != width {
+            staging.set_width(width);
+        }
+        if staging.height() != height {
+            staging.set_height(height);
+        }
+        let ctx: web_sys::OffscreenCanvasRenderingContext2d = staging
+            .get_context("2d")
+            .ok()
+            .flatten()
+            .expect("Failed to get 2d context for WebGL upload staging")
+            .unchecked_into();
+        ctx.set_global_composite_operation("copy")
+            .expect("Failed to set staging composite operation");
+        ctx.draw_image_with_offscreen_canvas(canvas, 0.0, 0.0)
+            .expect("Failed to copy canvas into WebGL upload staging");
+        staging
+            .transfer_to_image_bitmap()
+            .expect("Failed to transfer WebGL upload staging bitmap")
+    }
+
+    /// Close the ImageBitmaps of WebGL uploads. Call after a queue submit,
+    /// which is when those pending uploads actually executed.
+    pub fn release_uploaded_bitmaps(&self) {
+        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+        for bitmap in self.gl_pending_bitmaps.borrow_mut().drain(..) {
+            bitmap.close();
         }
     }
 

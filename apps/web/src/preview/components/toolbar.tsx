@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useEditor } from "@/editor/use-editor";
+import { useEditor, useEditorWatch } from "@/editor/use-editor";
 import { formatTimecode } from "opencut-wasm";
 import { invokeAction } from "@/actions";
 import { EditableTimecode } from "@/components/editable-timecode";
@@ -93,7 +93,10 @@ function RegionMarkButton() {
 
 function TimecodeDisplay() {
 	const editor = useEditor();
-	const totalDuration = useEditor((e) => e.timeline.getTotalDuration());
+	const totalDuration = useEditorWatch({
+		watch: ["timeline", "scenes"],
+		selector: (e) => e.timeline.getTotalDuration(),
+	});
 	const fps = useEditor((e) => e.project.getActive().settings.fps);
 	const [currentTime, setCurrentTime] = useState<MediaTime>(() =>
 		editor.playback.getCurrentTime(),
@@ -165,7 +168,10 @@ function ZoomSelect() {
 }
 
 function PlayPauseButton() {
-	const isPlaying = useEditor((e) => e.playback.getIsPlaying());
+	const isPlaying = useEditorWatch({
+		watch: ["playback"],
+		selector: (e) => e.playback.getIsPlaying(),
+	});
 
 	return (
 		<Button

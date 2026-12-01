@@ -13,11 +13,8 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Progress } from "@/components/ui/progress";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-	getExportMimeType,
-	getExportFileExtension,
-	downloadBuffer,
-} from "@/export";
+import { getExportFileExtension } from "@/export";
+import { downloadBlob } from "@/utils/browser";
 import { Check, Copy, Download, RotateCcw } from "lucide-react";
 import {
 	EXPORT_FORMAT_VALUES,
@@ -31,7 +28,7 @@ import {
 	SectionHeader,
 	SectionTitle,
 } from "@/components/section";
-import { useEditor } from "@/editor/use-editor";
+import { useEditor, useEditorWatch } from "@/editor/use-editor";
 import { DEFAULT_EXPORT_OPTIONS } from "@/export/defaults";
 import { useT } from "@/i18n";
 
@@ -47,7 +44,10 @@ export function ExportButton() {
 	const t = useT();
 	const [isExportPopoverOpen, setIsExportPopoverOpen] = useState(false);
 	const editor = useEditor();
-	const activeProject = useEditor((e) => e.project.getActiveOrNull());
+	const activeProject = useEditorWatch({
+		watch: ["project"],
+		selector: (e) => e.project.getActiveOrNull(),
+	});
 	const hasProject = !!activeProject;
 
 	const handlePopoverOpenChange = ({ open }: { open: boolean }) => {
@@ -94,7 +94,10 @@ function ExportPopover({
 	const t = useT();
 	const editor = useEditor();
 	const activeProject = useEditor((e) => e.project.getActive());
-	const exportState = useEditor((e) => e.project.getExportState());
+	const exportState = useEditorWatch({
+		watch: ["project"],
+		selector: (e) => e.project.getExportState(),
+	});
 	const { isExporting, progress, result: exportResult } = exportState;
 	const [format, setFormat] = useState<ExportFormat>(
 		DEFAULT_EXPORT_OPTIONS.format,
@@ -123,11 +126,10 @@ function ExportPopover({
 			return;
 		}
 
-		if (result.success && result.buffer) {
-			downloadBuffer({
-				buffer: result.buffer,
+		if (result.success && result.blob) {
+			downloadBlob({
+				blob: result.blob,
 				filename: `${activeProject.metadata.name}${getExportFileExtension({ format })}`,
-				mimeType: getExportMimeType({ format }),
 			});
 
 			editor.project.clearExportState();

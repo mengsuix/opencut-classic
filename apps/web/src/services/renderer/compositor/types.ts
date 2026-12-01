@@ -60,6 +60,13 @@ export type ExternalTextureDescriptor = {
 	width: number;
 	height: number;
 	contentHash?: string;
+	/**
+	 * Upload-time downscale cap for the long edge, in device pixels. The
+	 * logical `width`/`height` above stay authoritative for layout, so the quad
+	 * is unchanged and only the sampled texture is smaller. Used by the preview,
+	 * which draws a 4K source into a much smaller viewport.
+	 */
+	maxUploadSize?: number;
 };
 
 /**

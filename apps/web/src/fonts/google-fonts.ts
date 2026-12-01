@@ -3,9 +3,18 @@ import { SYSTEM_FONTS } from "@/fonts/system-fonts";
 
 const GOOGLE_FONTS_CSS = "https://fonts.googleapis.com/css2";
 const FONT_ATLAS_PATH = "/fonts/font-atlas.json";
-const FONT_CHUNK_PATH_PREFIX = "/fonts/font-chunk-";
 
 const fullLoaded = new Set<string>();
+
+/**
+ * Bumped whenever a web font finishes loading. Canvas text drawn before that
+ * used a fallback face, so text texture caches key on it to re-rasterize.
+ */
+let fontRevision = 0;
+
+export function getFontRevision(): number {
+	return fontRevision;
+}
 
 let cachedAtlas: FontAtlas | null = null;
 let atlasFetchPromise: Promise<FontAtlas | null> | null = null;
@@ -33,23 +42,11 @@ export function loadFontAtlas(): Promise<FontAtlas | null> {
 			if (!response.ok) return null;
 			const data: FontAtlas = await response.json();
 			cachedAtlas = data;
-			preloadChunkImages({ atlas: data });
 			return data;
 		})
 		.catch(() => null);
 
 	return atlasFetchPromise;
-}
-
-function preloadChunkImages({ atlas }: { atlas: FontAtlas }): void {
-	const maxChunk = Math.max(
-		...Object.values(atlas.fonts).map((entry) => entry.ch),
-	);
-	for (let i = 0; i <= maxChunk; i++) {
-		// hint browser to preload chunk images without blocking
-		const img = new Image();
-		img.src = `${FONT_CHUNK_PATH_PREFIX}${i}.avif`;
-	}
 }
 
 export async function loadFullFont({
@@ -76,13 +73,33 @@ export async function loadFullFont({
 		),
 	);
 	fullLoaded.add(family);
+	fontRevision++;
 }
 
-export async function loadFonts({
+const pendingFontLoads = new Set<Promise<void>>();
+
+export function loadFonts({
 	families,
 }: {
 	families: string[];
 }): Promise<void> {
 	const googleFonts = families.filter((family) => !SYSTEM_FONTS.has(family));
-	await Promise.all(googleFonts.map((family) => loadFullFont({ family })));
+	const load = Promise.all(
+		googleFonts.map((family) => loadFullFont({ family })),
+	).then(
+		() => {},
+		(error) => console.warn("Failed to load fonts:", error),
+	);
+	pendingFontLoads.add(load);
+	void load.finally(() => pendingFontLoads.delete(load));
+	return load;
+}
+
+/**
+ * Resolves once every font load started through `loadFonts` has settled.
+ * Project loading no longer blocks on fonts, so anything producing a final
+ * image (export, snapshots, thumbnails, agent captures) awaits this first.
+ */
+export function whenFontsSettled(): Promise<void> {
+	return Promise.all([...pendingFontLoads]).then(() => {});
 }

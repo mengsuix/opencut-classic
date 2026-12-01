@@ -14,6 +14,7 @@ import type { TimelineTrack } from "@/timeline";
 import type { TimelineElement as TimelineElementType } from "@/timeline";
 import { TIMELINE_LAYERS } from "./layers";
 import type { ElementDragView } from "@/timeline";
+import { scopeDragView } from "@/timeline/controllers/element-interaction-controller";
 import { timelineTimeToPixels } from "@/timeline/pixel-utils";
 import { useQuantizedTimelineViewport } from "@/timeline/hooks/use-timeline-viewport";
 import { useT } from "@/i18n";
@@ -221,7 +222,7 @@ export const TimelineTrackContent = memo(function TimelineTrackContent({
 							onResizeStart={handleResizeStart}
 							onElementMouseDown={handleElementMouseDown}
 							onElementClick={handleElementClick}
-							dragView={dragView}
+							dragView={scopeDragView({ dragView, elementIds: [element.id] })}
 							isDropTarget={element.id === targetElementId}
 						/>
 					))

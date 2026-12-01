@@ -41,7 +41,10 @@ import { FONT_SIZE_SCALE_REFERENCE } from "@/text/typography";
 import type { TextElement } from "@/timeline";
 import { resolveColorAtTime, resolveOpacityAtTime } from "@/animation/values";
 import { resolveTransformAtTime } from "@/rendering/animation-values";
-import { videoCache } from "@/services/video-cache/service";
+import {
+	videoCache,
+	type VideoDecodeChannel,
+} from "@/services/video-cache/service";
 import type { CanvasRenderer } from "./canvas-renderer";
 import type { AnyBaseNode } from "./nodes/base-node";
 import { CodeRenderNode } from "./nodes/code-render-node";
@@ -77,6 +80,10 @@ type ResolveContext = {
 	requestId: symbol;
 	snapshotVideo?: boolean;
 };
+
+function decodeChannel(renderer: CanvasRenderer): VideoDecodeChannel {
+	return renderer.priority === "interactive" ? "preview" : "background";
+}
 
 export function throwIfAborted(signal?: AbortSignal): void {
 	if (!signal?.aborted) return;
@@ -342,6 +349,7 @@ async function resolveVideoNode({
 		signal: context.signal,
 		prefetch: !context.cancelVideoDecode && !context.snapshotVideo,
 		requestId: context.requestId,
+		channel: decodeChannel(context.renderer),
 	});
 	// A superseded render must not publish its (stale) resolved state: the
 	// assignment in resolveNode happens right after this function returns, and
@@ -664,6 +672,7 @@ async function resolveBlurBackgroundNode({
 		signal: context.signal,
 		prefetch: !context.cancelVideoDecode,
 		requestId: context.requestId,
+		channel: decodeChannel(context.renderer),
 	});
 	throwIfAborted(context.signal);
 	if (!backdropSource) {
@@ -693,9 +702,11 @@ async function resolveBackdropSource({
 	signal,
 	prefetch,
 	requestId,
+	channel,
 }: {
 	node: BlurBackgroundNode;
 	clipTime: number;
+	channel: VideoDecodeChannel;
 	signal?: AbortSignal;
 	prefetch: boolean;
 	requestId: symbol;
@@ -717,6 +728,7 @@ async function resolveBackdropSource({
 			signal,
 			prefetch,
 			requestId,
+			channel,
 		});
 		if (!frame) {
 			return null;

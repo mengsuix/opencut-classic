@@ -178,8 +178,24 @@ function PreviewCanvas({
 			width: nativeWidth,
 			height: nativeHeight,
 			fps: activeProject.settings.fps,
+			priority: "interactive",
 		});
 	}, [nativeWidth, nativeHeight, activeProject.settings.fps]);
+
+	// Tell the renderer how many device pixels each canvas pixel occupies, so
+	// video/image textures upload at on-screen size. Changing it invalidates
+	// the last presented frame so the new resolution shows up immediately.
+	const displayScale =
+		nativeWidth && viewport.sceneWidth > 0
+			? (viewport.sceneWidth *
+					(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1)) /
+				nativeWidth
+			: null;
+	useEffect(() => {
+		if (renderer.setDisplayScale({ displayScale })) {
+			lastFrameRef.current = -1;
+		}
+	}, [renderer, displayScale]);
 
 	// Mount this renderer's stable output; only complete frames are copied here.
 	// Intermediate compositor snapshots stay on its hidden working canvas.
@@ -327,6 +343,16 @@ function PreviewCanvas({
 	}, [editor]);
 
 	useRafLoop(render);
+
+	// Redraw the current frame when something outside the render tree changes
+	// its output (late web fonts), since frame + tree identity are unchanged.
+	useEffect(
+		() =>
+			editor.renderer.onInvalidate(() => {
+				lastFrameRef.current = -1;
+			}),
+		[editor],
+	);
 
 	useEffect(() => {
 		const unsubscribe = editor.playback.onSeek(() => {

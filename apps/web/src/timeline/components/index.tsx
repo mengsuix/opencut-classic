@@ -57,6 +57,7 @@ import {
 import { useContainerSize } from "@/hooks/use-container-size";
 import type { MediaTime } from "@/wasm";
 import type { ElementDragView, DropTarget } from "@/timeline";
+import { scopeDragView } from "@/timeline/controllers/element-interaction-controller";
 import { TimelineLiveZoomContext, TimelineTrackContent } from "./timeline-track";
 import { TimelinePlayhead } from "./timeline-playhead";
 import { SelectionBox } from "@/selection/selection-box";
@@ -1329,7 +1330,10 @@ const TimelineTrackRows = memo(function TimelineTrackRows({
 								track={track}
 								index={index}
 								zoomLevel={zoomLevel}
-								dragView={dragView}
+								dragView={scopeDragView({
+									dragView,
+									elementIds: track.elements.map((element) => element.id),
+								})}
 								onResizeStart={onResizeStart}
 								onElementMouseDown={onElementMouseDown}
 								onElementClick={onElementClick}

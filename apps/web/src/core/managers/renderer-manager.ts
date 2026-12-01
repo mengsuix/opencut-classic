@@ -8,6 +8,7 @@ import { createTimelineAudioBuffer } from "@/media/audio";
 import { formatTimecode } from "opencut-wasm";
 import { frameRateToFloat } from "@/fps/utils";
 import { downloadBlob } from "@/utils/browser";
+import { whenFontsSettled } from "@/fonts/google-fonts";
 
 type SnapshotResult =
 	| { success: true; blob: Blob; filename: string }
@@ -17,6 +18,7 @@ export class RendererManager {
 	private renderTree: RootNode | null = null;
 	private _isDegraded = false;
 	private listeners = new Set<() => void>();
+	private invalidateListeners = new Set<() => void>();
 
 	constructor(private editor: EditorCore) {}
 
@@ -37,6 +39,21 @@ export class RendererManager {
 
 	getRenderTree(): RootNode | null {
 		return this.renderTree;
+	}
+
+	/**
+	 * Something outside the render tree changed how it draws (e.g. a web font
+	 * finished loading), so the preview must redraw the current frame.
+	 */
+	invalidate(): void {
+		this.invalidateListeners.forEach((fn) => {
+			fn();
+		});
+	}
+
+	onInvalidate(listener: () => void): () => void {
+		this.invalidateListeners.add(listener);
+		return () => this.invalidateListeners.delete(listener);
 	}
 
 	async saveSnapshot(): Promise<{ success: boolean; error?: string }> {
@@ -108,11 +125,13 @@ export class RendererManager {
 			tempCanvas.width = canvasSize.width;
 			tempCanvas.height = canvasSize.height;
 
+			await whenFontsSettled();
 			await renderer.renderToCanvas({
 				node: renderTree,
 				time: renderTime,
 				targetCanvas: tempCanvas,
 			});
+			renderer.dispose();
 
 			const blob = await new Promise<Blob | null>((resolve) => {
 				tempCanvas.toBlob((result) => resolve(result), "image/png");
@@ -163,6 +182,7 @@ export class RendererManager {
 				return { success: false, error: "Project is empty" };
 			}
 
+			await whenFontsSettled();
 			const exportFps = fps ?? activeProject.settings.fps;
 			const canvasSize = activeProject.settings.canvasSize;
 
@@ -212,20 +232,20 @@ export class RendererManager {
 			const cancelInterval = setInterval(checkCancel, 100);
 
 			try {
-				const buffer = await exporter.export({ rootNode: scene });
+				const blob = await exporter.export({ rootNode: scene });
 				clearInterval(cancelInterval);
 
 				if (cancelled) {
 					return { success: false, cancelled: true };
 				}
 
-				if (!buffer) {
-					return { success: false, error: "Export failed to produce buffer" };
+				if (!blob) {
+					return { success: false, error: "Export failed to produce a file" };
 				}
 
 				return {
 					success: true,
-					buffer,
+					blob,
 				};
 			} finally {
 				clearInterval(cancelInterval);
