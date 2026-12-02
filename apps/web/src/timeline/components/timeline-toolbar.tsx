@@ -245,6 +245,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={AlignLeftIcon} />}
 					tooltip={t("timeline.splitLeft")}
+					className="hidden"
 					disabled={!hasSelectedElements}
 					onClick={({ event }) => handleAction({ action: "split-left", event })}
 				/>
@@ -252,6 +253,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={AlignRightIcon} />}
 					tooltip={t("timeline.splitRight")}
+					className="hidden"
 					disabled={!hasSelectedElements}
 					onClick={({ event }) =>
 						handleAction({ action: "split-right", event })
@@ -265,6 +267,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 						/>
 					}
 					tooltip={sourceAudioLabel}
+					className="hidden"
 					disabled={!canToggleSelectedSourceAudio}
 					onClick={({ event }) =>
 						handleAction({ action: "toggle-source-audio", event })
@@ -274,6 +277,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={Copy01Icon} />}
 					tooltip={t("timeline.duplicateElement")}
+					className="hidden"
 					disabled={!hasSelectedElements}
 					onClick={({ event }) =>
 						handleAction({ action: "duplicate-selected", event })
@@ -283,6 +287,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={SnowIcon} />}
 					tooltip={t("timeline.freezeFrame")}
+					className="hidden"
 					disabled={selectedElement?.element.type !== "video"}
 					onClick={({ event }) => handleAction({ action: "freeze-frame", event })}
 				/>
@@ -339,6 +344,7 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 					<ToolbarButton
 						icon={<HugeiconsIcon icon={Chart03Icon} />}
 						tooltip={graphEditor.tooltip}
+						className="hidden"
 						disabled={!graphEditor.canOpen}
 						buttonWrapper={(button) =>
 							graphEditor.canOpen ? (
@@ -461,6 +467,7 @@ function ToolbarButton({
 	disabled,
 	isActive,
 	buttonWrapper,
+	className,
 }: {
 	icon: React.ReactNode;
 	tooltip: string;
@@ -468,6 +475,7 @@ function ToolbarButton({
 	disabled?: boolean;
 	isActive?: boolean;
 	buttonWrapper?: (button: React.ReactElement) => React.ReactElement;
+	className?: string;
 }) {
 	const button = (
 		<Button
@@ -480,6 +488,7 @@ function ToolbarButton({
 			className={cn(
 				"rounded-sm",
 				disabled ? "cursor-not-allowed opacity-50" : "",
+				className,
 			)}
 		>
 			{icon}

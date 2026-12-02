@@ -26,6 +26,14 @@ export const TAB_KEYS = [
 	"settings",
 ] as const;
 
+export const VISIBLE_TAB_KEYS = [
+	"media",
+	"effects",
+	"sounds",
+	"text",
+	"settings",
+] as const satisfies readonly Tab[];
+
 export type Tab = (typeof TAB_KEYS)[number];
 
 const createHugeiconsIcon =
@@ -93,6 +101,8 @@ export type MediaSortKey = "name" | "type" | "duration" | "size";
 export type MediaSortOrder = "asc" | "desc";
 
 interface AssetsPanelStore {
+	isPanelOpen: boolean;
+	setPanelOpen: (isOpen: boolean) => void;
 	activeTab: Tab;
 	setActiveTab: (tab: Tab) => void;
 	highlightMediaId: string | null;
@@ -110,11 +120,13 @@ interface AssetsPanelStore {
 export const useAssetsPanelStore = create<AssetsPanelStore>()(
 	persist(
 		(set) => ({
+			isPanelOpen: true,
+			setPanelOpen: (isPanelOpen) => set({ isPanelOpen }),
 			activeTab: "media",
-			setActiveTab: (tab) => set({ activeTab: tab }),
+			setActiveTab: (tab) => set({ activeTab: tab, isPanelOpen: true }),
 			highlightMediaId: null,
 			requestRevealMedia: (mediaId) =>
-				set({ activeTab: "media", highlightMediaId: mediaId }),
+				set({ activeTab: "media", highlightMediaId: mediaId, isPanelOpen: true }),
 			clearHighlight: () => set({ highlightMediaId: null }),
 			mediaViewMode: "grid",
 			setMediaViewMode: (mode) => set({ mediaViewMode: mode }),

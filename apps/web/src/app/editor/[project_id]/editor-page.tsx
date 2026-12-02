@@ -10,11 +10,11 @@ import { AssetsPanel } from "@/components/editor/panels/assets";
 import { PropertiesPanel } from "@/components/editor/panels/properties";
 import { AiChatPanel } from "@/components/editor/panels/ai-chat";
 import { useAiChatStore } from "@/editor/ai/ai-chat-store";
+import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { Timeline } from "@/timeline/components";
 import { PreviewPanel } from "@/preview/components";
 import { EditorHeader } from "@/components/editor/editor-header";
 import { EditorProvider } from "@/components/providers/editor-provider";
-import { Onboarding } from "@/components/editor/onboarding";
 import { MigrationDialog } from "@/project/components/migration-dialog";
 import { usePanelStore } from "@/editor/panel-store";
 import { usePasteMedia } from "@/media/use-paste-media";
@@ -32,7 +32,6 @@ import { useUserMarksStore } from "@/editor/user-marks-store";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Button } from "@/components/ui/button";
-import { ChangelogNotification } from "@/changelog/components/changelog-notification";
 import {
 	createPreviewOverlayControl,
 	isPreviewOverlayVisible,
@@ -74,9 +73,7 @@ export default function Editor() {
 					<div className="min-h-0 min-w-0 flex-1">
 						<EditorLayout />
 					</div>
-					<Onboarding />
 					<MigrationDialog />
-					<ChangelogNotification />
 				</div>
 			</EditorProvider>
 		</MobileGate>
@@ -108,6 +105,17 @@ function EditorLayout() {
 	usePasteMedia();
 	const { panels, setPanel } = usePanelStore();
 	const aiChatOpen = useAiChatStore((state) => state.isOpen);
+	const assetsPanelOpen = useAssetsPanelStore((state) => state.isPanelOpen);
+	const setAssetsPanelOpen = useAssetsPanelStore(
+		(state) => state.setPanelOpen,
+	);
+	const hasSelectedElements = useEditor(
+		(editor) => editor.selection.getSelectedElements().length > 0,
+	);
+
+	useEffect(() => {
+		setAssetsPanelOpen(!aiChatOpen);
+	}, [aiChatOpen, setAssetsPanelOpen]);
 
 	return (
 		<ResizablePanelGroup
@@ -134,29 +142,63 @@ function EditorLayout() {
 					direction="horizontal"
 					className="size-full gap-[0.19rem] px-3"
 					onLayout={(sizes) => {
-						setPanel({ panel: "tools", size: sizes[0] ?? panels.tools });
-						setPanel({ panel: "preview", size: sizes[1] ?? panels.preview });
-						setPanel({
-							panel: "properties",
-							size: sizes[2] ?? panels.properties,
-						});
+						let index = 0;
 						if (aiChatOpen) {
-							setPanel({ panel: "ai", size: sizes[3] ?? panels.ai });
+							setPanel({ panel: "ai", size: sizes[index++] ?? panels.ai });
+						}
+						if (assetsPanelOpen) {
+							setPanel({
+								panel: "tools",
+								size: sizes[index++] ?? panels.tools,
+							});
+						}
+						setPanel({
+							panel: "preview",
+							size: sizes[index++] ?? panels.preview,
+						});
+						if (hasSelectedElements) {
+							setPanel({
+								panel: "properties",
+								size: sizes[index] ?? panels.properties,
+							});
 						}
 					}}
 				>
-					<ResizablePanel
-						defaultSize={panels.tools}
-						minSize={15}
-						maxSize={40}
-						className="min-w-0"
-					>
-						<AssetsPanel />
-					</ResizablePanel>
+					{aiChatOpen && (
+						<>
+							<ResizablePanel
+								id="ai"
+								order={1}
+								defaultSize={panels.ai}
+								minSize={20}
+								maxSize={35}
+								className="min-w-0"
+							>
+								<AiChatPanel />
+							</ResizablePanel>
+							<ResizableHandle withHandle />
+						</>
+					)}
 
-					<ResizableHandle withHandle />
+					{assetsPanelOpen && (
+						<>
+							<ResizablePanel
+								id="tools"
+								order={2}
+								defaultSize={panels.tools}
+								minSize={18}
+								maxSize={35}
+								className="min-w-0"
+							>
+								<AssetsPanel />
+							</ResizablePanel>
+							<ResizableHandle withHandle />
+						</>
+					)}
 
 					<ResizablePanel
+						id="preview"
+						order={3}
 						defaultSize={panels.preview}
 						minSize={30}
 						className="min-h-0 min-w-0 flex-1"
@@ -164,27 +206,18 @@ function EditorLayout() {
 						<PreviewWithOverlays />
 					</ResizablePanel>
 
-					<ResizableHandle withHandle />
-
-					<ResizablePanel
-						defaultSize={panels.properties}
-						minSize={15}
-						maxSize={40}
-						className="min-w-0"
-					>
-						<PropertiesPanel />
-					</ResizablePanel>
-
-					{aiChatOpen && (
+					{hasSelectedElements && (
 						<>
 							<ResizableHandle withHandle />
 							<ResizablePanel
-								defaultSize={panels.ai}
-								minSize={15}
-								maxSize={40}
+								id="properties"
+								order={4}
+								defaultSize={panels.properties}
+								minSize={18}
+								maxSize={35}
 								className="min-w-0"
 							>
-								<AiChatPanel />
+								<PropertiesPanel />
 							</ResizablePanel>
 						</>
 					)}
