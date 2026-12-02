@@ -19,7 +19,7 @@ export function useTransformHandles({
 	const viewport = usePreviewViewport();
 	const editor = useEditor();
 	const isShiftHeldRef = useShiftKey();
-	const selectedElements = useEditor((e) => e.selection.getSelectedElements());
+	useEditor((e) => e.selection.getSelectedElements());
 	const tracks = useEditor(
 		(e) => e.timeline.getPreviewTracks() ?? e.scenes.getActiveScene().tracks,
 	);
@@ -34,7 +34,7 @@ export function useTransformHandles({
 			isShiftHeld: () => isShiftHeldRef.current,
 		},
 		scene: {
-			getSelectedElements: () => selectedElements,
+			getSelectedElements: () => editor.selection.getSelectedElements(),
 			getTracks: () => tracks,
 			getCurrentTime: () => currentTime,
 			getMediaAssets: () => mediaAssets,
