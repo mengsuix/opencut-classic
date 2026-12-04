@@ -17,17 +17,12 @@ import { toast } from "sonner";
 import { useEditor } from "@/editor/use-editor";
 import {
 	CommandIcon,
-	Folder03Icon,
 	Logout05Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ShortcutsDialog } from "@/actions/components/shortcuts-dialog";
 import Image from "next/image";
 import { cn } from "@/utils/ui";
-import { Sparkles } from "lucide-react";
-import { useAiChatStore } from "@/editor/ai/ai-chat-store";
-import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
-import { EditorCore } from "@/core";
 import { useT } from "@/i18n";
 
 export function EditorHeader() {
@@ -38,51 +33,9 @@ export function EditorHeader() {
 				<EditableProjectName />
 			</div>
 			<nav className="flex items-center gap-1">
-				<AssetsPanelToggle />
-				<AiChatToggle />
 				<ExportButton />
 			</nav>
 		</header>
-	);
-}
-
-function AssetsPanelToggle() {
-	const isOpen = useAssetsPanelStore((state) => state.isPanelOpen);
-	const setPanelOpen = useAssetsPanelStore((state) => state.setPanelOpen);
-
-	return (
-		<Button
-			variant={isOpen ? "secondary" : "text"}
-			size="sm"
-			className="gap-1.5"
-			onClick={() => setPanelOpen(!isOpen)}
-			aria-label="素材库"
-			aria-pressed={isOpen}
-		>
-			<HugeiconsIcon icon={Folder03Icon} className="size-4" />
-			素材
-		</Button>
-	);
-}
-
-function AiChatToggle() {
-	const isOpen = useAiChatStore((state) => state.isOpen);
-	const togglePanel = useAiChatStore((state) => state.togglePanel);
-
-	return (
-		<Button
-			variant={isOpen ? "secondary" : "text"}
-			size="sm"
-			className="gap-1.5"
-			onClick={() => {
-				const project = EditorCore.getInstance().project.getActiveOrNull();
-				if (project) togglePanel({ projectId: project.metadata.id });
-			}}
-			aria-label="AI 剪辑助手"
-		>
-			<Sparkles className="size-4" />
-			AI
-		</Button>
 	);
 }
 

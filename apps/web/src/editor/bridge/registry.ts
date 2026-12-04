@@ -109,7 +109,11 @@ import { getParamNumericRange, type ParamDefinition, type ParamValues } from "@/
 import { resolveAnimationTarget } from "@/timeline/animation-targets";
 import { getBuiltInElementParams } from "@/params/registry";
 import { GATEWAY_URL, getGatewayToken } from "@/editor/ai/agent-client";
-import { coerceAutoPlacement, normalizeGraphicElementInput } from "./insert-validation";
+import {
+	coerceAutoPlacement,
+	coerceExplicitPlacement,
+	normalizeGraphicElementInput,
+} from "./insert-validation";
 import { htmlAnimationWarnings, validateHtmlEffectSource } from "./html-validation";
 import { validateElementPatchRootKeys } from "./patch-validation";
 import { useAiChatStore } from "@/editor/ai/ai-chat-store";
@@ -1248,7 +1252,18 @@ function insertAndSelect(
 	if (preserveStartTime && (!Number.isFinite(element.startTime) || element.startTime < 0)) {
 		throw new Error("Explicit startTime must be finite and non-negative");
 	}
-	const targetTrackId = editor.timeline.insertElement({ element, placement, preserveStartTime });
+	// agent 给的 explicit trackId 可能指向与元素类型不兼容的轨道（如 HTML 特效
+	// 指向 text 轨道）。命令层会 console.error 后静默失败、用户看到控制台报错，
+	// 这里降级为按元素类型自动选轨，插入照常成功。
+	const targetTrackId = editor.timeline.insertElement({
+		element,
+		placement: coerceExplicitPlacement({
+			tracks: editor.scenes.getActiveSceneOrNull()?.tracks,
+			elementType: element.type,
+			placement,
+		}),
+		preserveStartTime,
+	});
 	if (targetTrackId == null) {
 		// 核心命令层对多种非法插入（类型与轨道不兼容、缺少 mediaId 等）
 		// 只 console.error 并静默返回，bridge 层必须转成可见错误，

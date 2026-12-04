@@ -13,9 +13,17 @@ import {
 } from "./agent-client";
 
 export interface AiChatMessage {
+	/** 渲染用的稳定标识：同一气泡在流式更新与历史重载之间保持不变。 */
+	id: string;
 	role: "user" | "assistant" | "system";
 	content: string;
 	timestamp: number;
+}
+
+let messageSequence = 0;
+
+function nextMessageId(): string {
+	return `m${++messageSequence}`;
 }
 
 interface AiChatReferenceBase {
@@ -83,7 +91,7 @@ interface AiChatState {
 	sendStartedAt: number | null;
 	references: AiChatReference[];
 
-	togglePanel: ({ projectId }: { projectId: string }) => void;
+	openPanel: ({ projectId }: { projectId: string }) => void;
 	closePanel: () => void;
 	setInput: ({ value }: { value: string }) => void;
 	addReference: ({ reference }: { reference: AiChatReferenceInput }) => void;
@@ -196,6 +204,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 		const text = get().streamingText;
 		if (!text) return;
 		pushMessage({
+			id: nextMessageId(),
 			role: "assistant",
 			content: text + suffix,
 			timestamp: nowSeconds(),
@@ -216,10 +225,8 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 				toolStatus: "",
 			}));
 		} else if (event === "thinking") {
-			commitStreamingText();
 			set({ toolStatus: "思考中..." });
 		} else if (event === "tool_use") {
-			commitStreamingText();
 			const tool = typeof data.tool === "string" ? data.tool : "工具";
 			const summary =
 				typeof data.summary === "string" && data.summary
@@ -232,6 +239,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 		} else if (event === "error") {
 			commitStreamingText();
 			pushMessage({
+				id: nextMessageId(),
 				role: "system",
 				content: `错误: ${String(data.error ?? "未知错误")}`,
 				timestamp: nowSeconds(),
@@ -327,6 +335,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 			set({
 				sessionId: session.sessionId,
 				messages: session.history.map((msg) => ({
+					id: nextMessageId(),
 					role: msg.role,
 					content: msg.content,
 					timestamp: msg.created_at,
@@ -336,6 +345,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 		} catch (error) {
 			if (generation !== sessionGeneration || !get().isOpen) return;
 			pushMessage({
+				id: nextMessageId(),
 				role: "system",
 				content: `连接 AI 服务失败: ${error instanceof Error ? error.message : String(error)}`,
 				timestamp: nowSeconds(),
@@ -369,14 +379,11 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 			});
 		},
 
-		togglePanel: ({ projectId }) => {
-			if (get().isOpen) {
-				get().closePanel();
-				return;
-			}
+		openPanel: ({ projectId }) => {
 			set({ isOpen: true });
 			if (!isAgentEnabled()) {
 				pushMessage({
+					id: nextMessageId(),
 					role: "system",
 					content: "AI 功能未配置（缺少 NEXT_PUBLIC_AGENT_GATEWAY_URL）",
 					timestamp: nowSeconds(),
@@ -445,6 +452,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 				: message;
 
 			pushMessage({
+				id: nextMessageId(),
 				role: "user",
 				content: fullMessage,
 				timestamp: nowSeconds(),
@@ -484,6 +492,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 				} else {
 					commitStreamingText();
 					pushMessage({
+						id: nextMessageId(),
 						role: "system",
 						content: `发送失败: ${error instanceof Error ? error.message : String(error)}`,
 						timestamp: nowSeconds(),
@@ -494,6 +503,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 				// 流已结束但没收到 result 也没收到 error：连接中断/被截断，明确告知用户，避免"静默结束"
 				if (!sawResult && !sawError && !failed && !abortedByUser) {
 					pushMessage({
+						id: nextMessageId(),
 						role: "system",
 						content: "连接中断：未收到完整回复，请重试",
 						timestamp: nowSeconds(),

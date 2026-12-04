@@ -108,9 +108,9 @@ function MessageBubble({ message }: { message: AiChatMessage }) {
 	return (
 		<div
 			className={cn(
-				"max-w-[90%] rounded-lg px-3 py-2 text-sm leading-relaxed break-words",
+				"max-w-[90%] min-w-0 rounded-lg px-3 py-2 text-sm leading-relaxed break-words",
 				isUser
-					? "bg-primary text-primary-foreground self-end"
+					? "self-end bg-[hsl(200,25%,45%)] text-white"
 					: "bg-muted self-start",
 			)}
 		>
@@ -154,11 +154,11 @@ function MessageList() {
 						「给视频加一个字幕轨道」
 					</p>
 				)}
-				{messages.map((message, index) => (
-					<MessageBubble key={index} message={message} />
+				{messages.map((message) => (
+					<MessageBubble key={message.id} message={message} />
 				))}
 				{streamingText && (
-					<div className="bg-muted max-w-[90%] self-start rounded-lg px-3 py-2 text-sm leading-relaxed break-words">
+					<div className="bg-muted max-w-[90%] min-w-0 self-start rounded-lg px-3 py-2 text-sm leading-relaxed break-words">
 						<ReactMarkdownWrapper>{streamingText}</ReactMarkdownWrapper>
 						<span className="bg-foreground ml-0.5 inline-block h-3.5 w-1.5 animate-pulse" />
 					</div>
@@ -279,7 +279,7 @@ function InputArea() {
 	};
 
 	return (
-		<div className="shrink-0 border-t p-2">
+		<div className="shrink-0 border-t px-3 pt-2 pb-4">
 			<ReferenceChips />
 			<div className="flex items-end gap-2">
 				<Textarea
@@ -296,8 +296,8 @@ function InputArea() {
 						}
 					}}
 					placeholder="描述你想做的剪辑..."
-					className="max-h-60 min-h-9 flex-1 resize-none text-sm [field-sizing:content]"
-					rows={1}
+					className="max-h-60 min-h-24 flex-1 resize-none text-sm [field-sizing:content]"
+					rows={4}
 				/>
 				{sending ? (
 					<Button

@@ -1,7 +1,7 @@
 import { graphicsRegistry, registerDefaultGraphics } from "@/graphics";
 import { buildGraphicElement } from "@/timeline/element-utils";
 import { canElementGoOnTrack } from "@/timeline/placement";
-import type { ElementType } from "@/timeline";
+import type { ElementType, SceneTracks } from "@/timeline";
 import type { InsertElementParams } from "@/commands/timeline/element/insert-element";
 import type { ParamValues } from "@/params";
 import { ZERO_MEDIA_TIME, type MediaTime } from "@/wasm";
@@ -84,5 +84,50 @@ export function coerceAutoPlacement({
 		);
 		return { mode: "auto" };
 	}
+
 	return placement;
+}
+
+/**
+ * Bridge 调用方（agent）可能把 explicit trackId 指向与元素类型不兼容的轨道
+ * （如 HTML 特效指向 text 轨道）。核心命令层会 console.error 后静默失败，
+ * 用户看到的是一条控制台报错。这里在 bridge 入口把不兼容的 explicit
+ * placement 降级为按元素类型自动选轨，插入照常成功。
+ * 轨道不存在（stale trackId）不做降级，仍由命令层抛可捕获的异常。
+ */
+export function coerceExplicitPlacement({
+	tracks,
+	elementType,
+	placement,
+}: {
+	tracks: SceneTracks | undefined;
+	elementType: string;
+	placement: InsertElementParams["placement"];
+}): InsertElementParams["placement"] {
+	if (placement.mode !== "explicit" || !tracks) {
+		return placement;
+	}
+
+	const targetTrack = [
+		tracks.main,
+		...tracks.overlay,
+		...tracks.audio,
+	].find((track) => track.id === placement.trackId);
+	if (!targetTrack) {
+		return placement;
+	}
+
+	if (
+		canElementGoOnTrack({
+			elementType: elementType as ElementType,
+			trackType: targetTrack.type,
+		})
+	) {
+		return placement;
+	}
+
+	console.warn(
+		`[command-bridge] ${elementType} elements cannot be placed on ${targetTrack.type} tracks; ignoring trackId and auto-placing on a compatible track`,
+	);
+	return { mode: "auto" };
 }

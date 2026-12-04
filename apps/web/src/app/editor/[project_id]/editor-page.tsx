@@ -10,7 +10,6 @@ import { AssetsPanel } from "@/components/editor/panels/assets";
 import { PropertiesPanel } from "@/components/editor/panels/properties";
 import { AiChatPanel } from "@/components/editor/panels/ai-chat";
 import { useAiChatStore } from "@/editor/ai/ai-chat-store";
-import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { Timeline } from "@/timeline/components";
 import { PreviewPanel } from "@/preview/components";
 import { EditorHeader } from "@/components/editor/editor-header";
@@ -50,19 +49,17 @@ import type { MediaTime } from "@/wasm";
 export default function Editor() {
 	const params = useParams();
 	const projectId = params.project_id as string;
-	const activeProjectId = useEditor(
-		(e) => e.project.getActiveOrNull()?.metadata.id ?? null,
-	);
 
-	// References belong to the project context — cover both route changes and project.open.
+	// References belong to the project context — cover route changes between projects.
 	useEffect(() => {
 		const chat = useAiChatStore.getState();
 		chat.closePanel();
 		chat.clearReferences({ resetNumbering: true });
+		chat.openPanel({ projectId });
 		const marks = useUserMarksStore.getState();
 		marks.setRegionMarking(false);
 		marks.setRangeMarking(false);
-	}, [projectId, activeProjectId]);
+	}, [projectId]);
 
 	return (
 		<MobileGate>
@@ -104,87 +101,66 @@ function DegradedRendererBanner() {
 function EditorLayout() {
 	usePasteMedia();
 	const { panels, setPanel } = usePanelStore();
-	const aiChatOpen = useAiChatStore((state) => state.isOpen);
-	const assetsPanelOpen = useAssetsPanelStore((state) => state.isPanelOpen);
-	const setAssetsPanelOpen = useAssetsPanelStore(
-		(state) => state.setPanelOpen,
-	);
 	const hasSelectedElements = useEditor(
 		(editor) => editor.selection.getSelectedElements().length > 0,
 	);
 
-	useEffect(() => {
-		setAssetsPanelOpen(!aiChatOpen);
-	}, [aiChatOpen, setAssetsPanelOpen]);
-
 	return (
 		<ResizablePanelGroup
-			direction="vertical"
-			className="size-full gap-[0.18rem]"
+			direction="horizontal"
+			className="size-full gap-[0.18rem] pr-3"
 			onLayout={(sizes) => {
-				setPanel({
-					panel: "mainContent",
-					size: sizes[0] ?? panels.mainContent,
-				});
-				setPanel({
-					panel: "timeline",
-					size: sizes[1] ?? panels.timeline,
-				});
+				setPanel({ panel: "ai", size: sizes[1] ?? panels.ai });
 			}}
 		>
 			<ResizablePanel
-				defaultSize={panels.mainContent}
-				minSize={30}
-				maxSize={85}
-				className="min-h-0"
+				defaultSize={100 - panels.ai}
+				minSize={40}
+				className="min-h-0 min-w-0"
 			>
 				<ResizablePanelGroup
-					direction="horizontal"
-					className="size-full gap-[0.19rem] px-3"
+					direction="vertical"
+					className="size-full gap-[0.18rem]"
 					onLayout={(sizes) => {
-						let index = 0;
-						if (aiChatOpen) {
-							setPanel({ panel: "ai", size: sizes[index++] ?? panels.ai });
-						}
-						if (assetsPanelOpen) {
-							setPanel({
-								panel: "tools",
-								size: sizes[index++] ?? panels.tools,
-							});
-						}
 						setPanel({
-							panel: "preview",
-							size: sizes[index++] ?? panels.preview,
+							panel: "mainContent",
+							size: sizes[0] ?? panels.mainContent,
 						});
-						if (hasSelectedElements) {
-							setPanel({
-								panel: "properties",
-								size: sizes[index] ?? panels.properties,
-							});
-						}
+						setPanel({
+							panel: "timeline",
+							size: sizes[1] ?? panels.timeline,
+						});
 					}}
 				>
-					{aiChatOpen && (
-						<>
-							<ResizablePanel
-								id="ai"
-								order={1}
-								defaultSize={panels.ai}
-								minSize={20}
-								maxSize={35}
-								className="min-w-0"
-							>
-								<AiChatPanel />
-							</ResizablePanel>
-							<ResizableHandle withHandle />
-						</>
-					)}
-
-					{assetsPanelOpen && (
-						<>
+					<ResizablePanel
+						defaultSize={panels.mainContent}
+						minSize={30}
+						maxSize={85}
+						className="min-h-0"
+					>
+						<ResizablePanelGroup
+							direction="horizontal"
+							className="size-full gap-[0.19rem] px-3"
+							onLayout={(sizes) => {
+								setPanel({
+									panel: "tools",
+									size: sizes[0] ?? panels.tools,
+								});
+								setPanel({
+									panel: "preview",
+									size: sizes[1] ?? panels.preview,
+								});
+								if (hasSelectedElements) {
+									setPanel({
+										panel: "properties",
+										size: sizes[2] ?? panels.properties,
+									});
+								}
+							}}
+						>
 							<ResizablePanel
 								id="tools"
-								order={2}
+								order={1}
 								defaultSize={panels.tools}
 								minSize={18}
 								maxSize={35}
@@ -193,46 +169,58 @@ function EditorLayout() {
 								<AssetsPanel />
 							</ResizablePanel>
 							<ResizableHandle withHandle />
-						</>
-					)}
 
-					<ResizablePanel
-						id="preview"
-						order={3}
-						defaultSize={panels.preview}
-						minSize={30}
-						className="min-h-0 min-w-0 flex-1"
-					>
-						<PreviewWithOverlays />
+							<ResizablePanel
+								id="preview"
+								order={2}
+								defaultSize={panels.preview}
+								minSize={30}
+								className="min-h-0 min-w-0 flex-1"
+							>
+								<PreviewWithOverlays />
+							</ResizablePanel>
+
+							{hasSelectedElements && (
+								<>
+									<ResizableHandle withHandle />
+									<ResizablePanel
+										id="properties"
+										order={3}
+										defaultSize={panels.properties}
+										minSize={18}
+										maxSize={35}
+										className="min-w-0"
+									>
+										<PropertiesPanel />
+									</ResizablePanel>
+								</>
+							)}
+						</ResizablePanelGroup>
 					</ResizablePanel>
 
-					{hasSelectedElements && (
-						<>
-							<ResizableHandle withHandle />
-							<ResizablePanel
-								id="properties"
-								order={4}
-								defaultSize={panels.properties}
-								minSize={18}
-								maxSize={35}
-								className="min-w-0"
-							>
-								<PropertiesPanel />
-							</ResizablePanel>
-						</>
-					)}
+					<ResizableHandle withHandle />
+
+					<ResizablePanel
+						defaultSize={panels.timeline}
+						minSize={15}
+						maxSize={70}
+						className="min-h-0 px-3 pb-3"
+					>
+						<Timeline />
+					</ResizablePanel>
 				</ResizablePanelGroup>
 			</ResizablePanel>
 
 			<ResizableHandle withHandle />
-
 			<ResizablePanel
-				defaultSize={panels.timeline}
+				id="ai"
+				order={2}
+				defaultSize={panels.ai}
 				minSize={15}
-				maxSize={70}
-				className="min-h-0 px-3 pb-3"
+				maxSize={45}
+				className="min-h-0 min-w-0 pb-3"
 			>
-				<Timeline />
+				<AiChatPanel />
 			</ResizablePanel>
 		</ResizablePanelGroup>
 	);

@@ -33,7 +33,7 @@ mock.module("@/core", () => ({
 	EditorCore: { getInstance: () => fakeEditor },
 }));
 
-const { normalizeGraphicElementInput, coerceAutoPlacement } =
+const { normalizeGraphicElementInput, coerceAutoPlacement, coerceExplicitPlacement } =
 	await import("../insert-validation");
 const { InsertElementCommand } =
 	await import("@/commands/timeline/element/insert-element");
@@ -164,6 +164,65 @@ describe("coerceAutoPlacement", () => {
 		const placement = { mode: "explicit" as const, trackId: "video-track" };
 		expect(
 			coerceAutoPlacement({ elementType: "graphic", placement }),
+		).toEqual(placement);
+	});
+});
+
+describe("coerceExplicitPlacement", () => {
+	const tracks = {
+		overlay: [
+			{ id: "text-track", type: "text", elements: [] },
+			{ id: "graphic-track", type: "graphic", elements: [] },
+		],
+		main: { id: "main", type: "video", elements: [] },
+		audio: [{ id: "audio-track", type: "audio", elements: [] }],
+	} as never;
+
+	test("downgrades an html element aimed at a text track to auto placement", () => {
+		const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+		const result = coerceExplicitPlacement({
+			tracks,
+			elementType: "html",
+			placement: { mode: "explicit", trackId: "text-track" },
+		});
+
+		expect(result).toEqual({ mode: "auto" });
+		warnSpy.mockRestore();
+	});
+
+	test("keeps a compatible explicit track", () => {
+		const placement = {
+			mode: "explicit" as const,
+			trackId: "graphic-track",
+		};
+		expect(
+			coerceExplicitPlacement({
+				tracks,
+				elementType: "html",
+				placement,
+			}),
+		).toEqual(placement);
+	});
+
+	test("keeps an unknown track id so the command layer still throws", () => {
+		const placement = { mode: "explicit" as const, trackId: "stale-track" };
+		expect(
+			coerceExplicitPlacement({
+				tracks,
+				elementType: "html",
+				placement,
+			}),
+		).toEqual(placement);
+	});
+
+	test("keeps auto placement untouched", () => {
+		const placement = { mode: "auto" as const, trackType: "graphic" as const };
+		expect(
+			coerceExplicitPlacement({
+				tracks,
+				elementType: "html",
+				placement,
+			}),
 		).toEqual(placement);
 	});
 });
