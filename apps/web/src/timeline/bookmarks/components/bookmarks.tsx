@@ -183,19 +183,20 @@ function TimelineBookmark({
 	return (
 		<Popover open={isPopoverOpen} onOpenChange={setIsPopoverOpen}>
 			<PopoverAnchor asChild>
-				<button
+				<span
 					className="absolute top-0 h-full min-w-0.5 border-0 bg-transparent p-0"
 					style={{
 						left: `${bookmarkLeft}px`,
 						width: `${bookmarkWidth}px`,
 					}}
+					role="button"
+					tabIndex={0}
 					aria-label={t("timeline.bookmarkAt", {
 					time: formatNumberForDisplay({
 						value: mediaTimeToSeconds({ time }),
 						fractionDigits: 1,
 					}),
 				})}
-					type="button"
 					onMouseDown={handleMouseDown}
 					onClick={handleClick}
 					onKeyDown={handleKeyDown}
@@ -271,7 +272,7 @@ function TimelineBookmark({
 							}}
 						/>
 					</div>
-				</button>
+				</span>
 			</PopoverAnchor>
 			<PopoverContent
 				className="w-64 flex flex-col gap-3 p-3"
