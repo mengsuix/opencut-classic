@@ -24,7 +24,7 @@ export const useTimelineStore = create<TimelineStore>()(
 				set((state) => ({ snappingEnabled: !state.snappingEnabled }));
 			},
 
-			rippleEditingEnabled: false,
+			rippleEditingEnabled: true,
 
 			toggleRippleEditing: () => {
 				set((state) => ({
@@ -48,7 +48,7 @@ export const useTimelineStore = create<TimelineStore>()(
 		}),
 		{
 			name: "timeline-store",
-			version: 2,
+			version: 3,
 			migrate: (persistedState) => {
 				const state =
 					typeof persistedState === "object" && persistedState !== null
@@ -61,10 +61,10 @@ export const useTimelineStore = create<TimelineStore>()(
 				return {
 					snappingEnabled:
 						typeof snappingEnabled === "boolean" ? snappingEnabled : true,
-					// v1 force-wrote `true` for every browser that had opened the
-					// editor, so the default flip back to off never reached them.
+					// v2 force-wrote `false` for every browser that had opened the
+					// editor, so the default flip back to on never reached them.
 					// Reset once here; later toggles persist normally.
-					rippleEditingEnabled: false,
+					rippleEditingEnabled: true,
 				};
 			},
 			partialize: (state) => ({
