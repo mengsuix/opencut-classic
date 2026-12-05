@@ -10,7 +10,8 @@ export const properties = {
 	"properties.tabHtml": "Content",
 	"properties.htmlNoParams": "This effect has no editable variables",
 	"properties.htmlSource": "HTML source",
-	"properties.htmlSavePreset": "Save as effect",
+	"properties.htmlSaveToLibrary": "Save to assets",
+	"properties.htmlSavedToLibrary": "Saved to assets",
 	"properties.elementsSelected": "{count} elements selected",
 	"properties.emptyTitle": "It's empty here",
 	"properties.emptyHint":

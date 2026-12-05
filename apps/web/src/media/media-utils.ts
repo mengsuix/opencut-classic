@@ -1,4 +1,5 @@
 import type { MediaAsset, MediaType } from "@/media/types";
+import { isFxFile } from "@/media/fx";
 
 export const SUPPORTS_AUDIO: readonly MediaType[] = ["audio", "video"];
 
@@ -16,6 +17,10 @@ export const getMediaTypeFromFile = ({
 }: {
 	file: File;
 }): MediaType | null => {
+	if (isFxFile({ file })) {
+		return "fx";
+	}
+
 	const { type } = file;
 
 	if (type.startsWith("image/")) {

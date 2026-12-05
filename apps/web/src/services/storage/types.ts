@@ -1,3 +1,4 @@
+import type { FxKind } from "@/media/fx";
 import type { MediaType } from "@/media/types";
 import type {
 	TProject,
@@ -27,6 +28,8 @@ export interface MediaAssetData {
 	hasAudio?: boolean;
 	ephemeral?: boolean;
 	thumbnailUrl?: string;
+	/** type="fx" 时记录包内 kind，便于列表/排序不必读文件。 */
+	fxKind?: FxKind;
 }
 
 export type SerializedScene = Omit<TScene, "createdAt" | "updatedAt"> & {

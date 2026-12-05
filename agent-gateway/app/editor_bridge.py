@@ -726,7 +726,7 @@ def build_editor_mcp_server(
 
     @tool(
         "preview_html",
-        "用编辑器自身 HTML 引擎离屏预览（不修改时间线/素材/preset）。活 HTML 交付前用本工具"
+        "用编辑器自身 HTML 引擎离屏预览（不修改时间线/素材库）。活 HTML 交付前用本工具"
         "验收，静态裁剪、CSS/GSAP 动画与最终交付一致；不要用 add_media 的 Chrome 截图替代。"
         "timestamps 为源局部秒，默认 [0]，最多 4 个。返回图片句柄供 judge_visual；落位后仍需"
         "get_preview_frame 检查最终合成图。",
@@ -777,7 +777,8 @@ def build_editor_mcp_server(
         "把自包含 HTML 烘焙成固定素材（HyperFrames）：透明 VP9-alpha WebM 或 PNG。"
         "仅用于实时后端能力不足、实测性能不足或用户明确要求固定素材；Canvas2D 像素合成"
         "与 A/B 转场优先 code_render。活 HTML 必须用 preview_html 在编辑器引擎预览。"
-        "固定素材先 format:'frames'/'image' 验收，再 format:'video' 渲染，通过 fx.place 落位。"
+        "固定素材先 format:'frames'/'image' 验收，再 format:'video' 渲染，通过 fx.place 落位"
+        "（落位后素材进入素材库，可导出、跨项目导入）。"
         "root 带 data-width/data-height，固定素材按项目画布尺寸设计；data-duration 默认 5 秒，"
         "data-fps 为项目帧率（1~60）。缺少 HyperFrames root 契约属性时自动补齐。"
         "CSS 动画有限循环、fill-mode:both；GSAP 为 paused timeline，注册 window.__timelines[\"main\"]。"
@@ -865,6 +866,7 @@ def build_editor_mcp_server(
             "执行 fx.place 一次完成导入和落位（参数 url、name、startTime、duration、mode）。"
             "透明叠加用 mode:'overlay'；烘焙真实画面用 mode:'replace'，同时传原元素的 "
             "elements:[{trackId,elementId}]，精确替换原区段，不改邻居时间。"
+            "导入的素材会出现在素材库，可导出、跨项目导入复用。"
             "活 HTML 必须用 preview_html 在编辑器引擎中验收，不能凭本工具预览交付。"
         )
         payload = {

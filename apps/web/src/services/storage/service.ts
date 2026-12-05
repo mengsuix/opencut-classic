@@ -1,5 +1,6 @@
 import type { TProject, TProjectMetadata } from "@/project/types";
 import { getProjectDurationFromScenes } from "@/timeline/scenes";
+import { parseFxPackage, type FxPackage } from "@/media/fx";
 import type { MediaAsset } from "@/media/types";
 import { IndexedDBAdapter } from "./indexeddb-adapter";
 import { OPFSAdapter } from "./opfs-adapter";
@@ -23,6 +24,19 @@ import {
 } from "@/services/storage/migrations";
 import type { SceneTracks, TScene } from "@/timeline";
 import { roundMediaTime } from "@/wasm";
+
+/**
+ * fx 素材的包内容只在运行时需要（插入时间线、读取源码），因此不写进元数据，
+ * 加载时从 OPFS 里的 .ocfx 文件重建；解析失败时降级为无包，插入时再报错。
+ */
+async function readFxPackage({ file }: { file: File }): Promise<FxPackage | undefined> {
+	try {
+		return parseFxPackage({ text: await file.text() });
+	} catch (error) {
+		console.warn("Failed to parse stored fx package:", error);
+		return undefined;
+	}
+}
 
 class StorageService {
 	private projectsAdapter: IndexedDBAdapter<SerializedProject>;
@@ -270,6 +284,7 @@ class StorageService {
 			hasAudio: mediaAsset.hasAudio,
 			thumbnailUrl: mediaAsset.thumbnailUrl,
 			ephemeral: mediaAsset.ephemeral,
+			fxKind: mediaAsset.fxKind,
 		};
 	}
 
@@ -373,6 +388,8 @@ class StorageService {
 			hasAudio: metadata.hasAudio,
 			thumbnailUrl: metadata.thumbnailUrl,
 			ephemeral: metadata.ephemeral,
+			fxKind: metadata.fxKind,
+			...(metadata.type === "fx" ? { fx: await readFxPackage({ file }) } : {}),
 		};
 	}
 

@@ -9,12 +9,16 @@ import { BatchCommand } from "@/commands";
 import { DEFAULT_NEW_ELEMENT_DURATION } from "@/timeline/creation";
 import { mediaTimeFromSeconds } from "@/wasm";
 import { isTypableDOMElement } from "@/utils/browser";
+import { FX_MIME_TYPE } from "@/media/fx";
 import type { MediaType } from "@/media/types";
 
 const MEDIA_MIME_PREFIXES: MediaType[] = ["image", "video", "audio"];
 
 function isMediaMimeType({ type }: { type: string }): boolean {
-	return MEDIA_MIME_PREFIXES.some((prefix) => type.startsWith(`${prefix}/`));
+	return (
+		type === FX_MIME_TYPE ||
+		MEDIA_MIME_PREFIXES.some((prefix) => type.startsWith(`${prefix}/`))
+	);
 }
 
 function extractMediaFilesFromClipboard({
@@ -77,7 +81,12 @@ export function usePasteMedia() {
 								asset.duration != null
 									? mediaTimeFromSeconds({ seconds: asset.duration })
 									: DEFAULT_NEW_ELEMENT_DURATION;
-							const trackType = asset.type === "audio" ? "audio" : "video";
+							const trackType =
+								asset.type === "audio"
+									? "audio"
+									: asset.type === "fx"
+										? "graphic"
+										: "video";
 
 							const element = buildElementFromMedia({
 								mediaId: assetId,
@@ -89,6 +98,7 @@ export function usePasteMedia() {
 									asset.type === "audio"
 										? new AudioBuffer({ length: 1, sampleRate: 44100 })
 										: undefined,
+								fx: asset.fx,
 							});
 
 							const insertCmd = new InsertElementCommand({

@@ -30,8 +30,7 @@ import { AddTrackCommand } from "@/commands/timeline/track/add-track";
 import { BatchCommand } from "@/commands/batch-command";
 import { cloneAnimations } from "@/animation";
 import { floatToFrameRate, frameRateToFloat } from "@/fps/utils";
-import { buildRemoveHtmlPresetCommand } from "@/commands";
-import { collectHtmlPresetInstances, isMaskableElement } from "@/timeline/element-utils";
+import { isMaskableElement } from "@/timeline/element-utils";
 import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
 import { buildScene } from "@/services/renderer/scene-builder";
 import type { AnyBaseNode } from "@/services/renderer/nodes/base-node";
@@ -62,6 +61,12 @@ import {
 	type ElementBounds,
 } from "@/preview/element-bounds";
 import { generateUUID } from "@/utils/id";
+import {
+	buildFxFile,
+	FX_FORMAT,
+	FX_FORMAT_VERSION,
+	type FxPackage,
+} from "@/media/fx";
 import {
 	ANIMATION_PROPERTY_PATHS,
 	type AnimationChannel,
@@ -567,11 +572,11 @@ function diffKeyframeReport(before: Set<string>, after: Set<string>) {
 }
 
 /**
- * Snapshot an element's params into a preset-safe ParamValues object:
- * non-primitive values are dropped, and opacity is pinned to 1 because it is
- * transient timeline state that must never be frozen into a template.
+ * Snapshot params into a package-safe ParamValues object: non-primitive values
+ * are dropped, and opacity is pinned to 1 because it is transient timeline
+ * state that must never be frozen into a reusable asset.
  */
-function toPresetParams(value: unknown): ParamValues {
+function toPrimitiveParams(value: unknown): ParamValues {
 	const params: ParamValues = {};
 	if (typeof value === "object" && value !== null) {
 		for (const [key, item] of Object.entries(value)) {
@@ -584,62 +589,35 @@ function toPresetParams(value: unknown): ParamValues {
 			}
 		}
 	}
-	params.opacity = 1;
 	return params;
 }
 
+function toFxParams(value: unknown): ParamValues {
+	return { ...toPrimitiveParams(value), opacity: 1 };
+}
+
 /**
- * Keeps the effects shelf in sync when a live HTML element is edited: if the
- * element was inserted from a saved preset, refresh that preset's snapshot so
- * inserting it again yields the latest version. Presets are not part of the
- * undo stack (same as the auto-save in timeline.add_html).
+ * 登记 agent 生成的代码产物到素材库：写成 .ocfx 单文件包（可导出、跨项目导入）。
+ * 落位仍由调用方负责，这里只入库，不影响时间线。
  */
-function syncOriginPreset({
+async function saveFxAssetToLibrary({
 	editor,
-	trackId,
-	elementId,
+	pkg,
 }: {
 	editor: EditorCore;
-	trackId: string;
-	elementId: string;
-}): boolean {
-	const found = findTrackAndElement(editor, trackId, elementId);
-	if (!found) {
-		return false;
-	}
-	const { element } = found;
-	const presetId =
-		typeof element.presetId === "string" ? element.presetId : null;
-	if (!presetId) {
-		return false;
-	}
-	const presets = editor.project.getHtmlPresets();
-	const preset = presets.find((item) => item.id === presetId);
-	if (!preset) {
-		return false;
-	}
-	const html = typeof element.html === "string" ? element.html : preset.html;
-	const size = resolveHtmlSize({ html });
-	editor.project.setHtmlPresets({
-		presets: presets.map((item) =>
-			item.id === presetId
-				? {
-						...item,
-						html,
-						params: toPresetParams(element.params),
-						intrinsicWidth:
-							typeof element.intrinsicWidth === "number"
-								? element.intrinsicWidth
-								: size.width,
-						intrinsicHeight:
-							typeof element.intrinsicHeight === "number"
-								? element.intrinsicHeight
-								: size.height,
-					}
-				: item,
-		),
+	pkg: FxPackage;
+}): Promise<{ id: string; name: string } | null> {
+	const [processed] = await processMediaAssets({
+		files: [buildFxFile({ pkg })],
 	});
-	return true;
+	if (!processed) {
+		throw new Error("特效素材入库失败：.ocfx 包未通过校验");
+	}
+	const added = await editor.media.addMediaAsset({
+		projectId: editor.project.getActive().metadata.id,
+		asset: processed,
+	});
+	return added ? { id: added.id, name: added.name } : null;
 }
 
 function sanitizeJson<T>(value: T): T {
@@ -1235,6 +1213,7 @@ function buildEditorState(editor: EditorCore) {
 			width: asset.width,
 			height: asset.height,
 			fps: asset.fps,
+			...(asset.fxKind ? { fxKind: asset.fxKind } : {}),
 			...(typeof asset.hasAudio === "boolean"
 				? { hasAudio: asset.hasAudio }
 				: {}),
@@ -1397,77 +1376,36 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"timeline.add_html": {
 		description:
-						"Add a live HTML effect element. The editor rasterizes the HTML into the compositor, so it behaves like any other effect element (move/scale/duration/blend) while its text stays editable. Requirements: a COMPLETE self-contained HTML document (no external stylesheets, images or fonts), root element carrying data-width=\"<px>\" and data-height=\"<px>\" (e.g. 1920/1080); transparent background unless a background is wanted. Declare editable text with data-param=\"key\" on the element whose text should be user-editable, e.g. <div data-param=\"title\">Default</div>; pass initial values via params. Static HTML is cropped to its painted content and placed at 1:1 pixel size, so build the content at the size you want it to appear — data-width/data-height only define the layout box, and blank margins are trimmed away. The effect tracks the element's own transform, so position it with transform.positionX/positionY. HTML containing CSS @keyframes is animated in the editor: animations are deterministically sought to source time (local clip time plus trimStart), so trimming or splitting continues rather than replays; honouring delay, easing, finite iterations and ::before/::after. Use finite duration/iteration-count and animation-fill-mode:both. Scripts ARE supported (inline or HTTPS CDN such as GSAP): they run in a sandboxed cross-origin iframe, and the editor drives animation time deterministically — register ONE paused GSAP timeline as window.__timelines[\"main\"] (preview_html uses this same editor engine) and it is sought to source time every frame; scripts may also build DOM at runtime (e.g. splitting text into characters). No timers/wall-clock for animation state, no hover/scroll triggers; images/fonts stay data:-only. Canvas/WebGL pixels never survive DOM serialization — use code_render for live Canvas2D drawing; add_media is only a fallback when live backends cannot express the result or fixed media delivery is required. Animated HTML is NOT cropped, so data-width/data-height IS the element's pixel size on the canvas: size the box to the effect itself — it must hold every frame of the motion (travel distance included) but stay no larger, and use the project canvas size only when the effect really fills the frame — then position it with transform.positionX/positionY. data-param slots stay editable, and html.save_preset saves source plus slots for reuse in both cases. Prefer this for editable text, CSS and GSAP/DOM animation; use code_render for live pixel effects and A/B transitions. Use add_media only for confirmed live-backend limitations or fixed media delivery. Keep the document small: animated HTML is re-rasterized every preview frame at full document cost — stay under ~1000 DOM elements / ~200KB (measured ~30fps at 1000 elements, ~20fps at 3000); prefer fewer nodes over large backgrounds, split complex visuals into multiple elements, and use static HTML when no animation is needed. Every insertion with new HTML is auto-saved as a reusable effect preset (Effects panel, generated section) — pass a short readable name; inserting via presetId does not create a new preset.",
+						"Add a live HTML effect element. The editor rasterizes the HTML into the compositor, so it behaves like any other effect element (move/scale/duration/blend) while its text stays editable. The same HTML is also saved into the project media library as a reusable .ocfx asset (returned as assetId), so it can be exported and imported into other projects. Requirements: a COMPLETE self-contained HTML document (no external stylesheets, images or fonts), root element carrying data-width=\"<px>\" and data-height=\"<px>\" (e.g. 1920/1080); transparent background unless a background is wanted. Declare editable text with data-param=\"key\" on the element whose text should be user-editable, e.g. <div data-param=\"title\">Default</div>; pass initial values via params. Static HTML is cropped to its painted content and placed at 1:1 pixel size, so build the content at the size you want it to appear — data-width/data-height only define the layout box, and blank margins are trimmed away. The effect tracks the element's own transform, so position it with transform.positionX/positionY. HTML containing CSS @keyframes is animated in the editor: animations are deterministically sought to source time (local clip time plus trimStart), so trimming or splitting continues rather than replays; honouring delay, easing, finite iterations and ::before/::after. Use finite duration/iteration-count and animation-fill-mode:both. Scripts ARE supported (inline or HTTPS CDN such as GSAP): they run in a sandboxed cross-origin iframe, and the editor drives animation time deterministically — register ONE paused GSAP timeline as window.__timelines[\"main\"] (preview_html uses this same editor engine) and it is sought to source time every frame; scripts may also build DOM at runtime (e.g. splitting text into characters). No timers/wall-clock for animation state, no hover/scroll triggers; images/fonts stay data:-only. Canvas/WebGL pixels never survive DOM serialization — use code_render for live Canvas2D drawing; add_media is only a fallback when live backends cannot express the result or fixed media delivery is required. Animated HTML is NOT cropped, so data-width/data-height IS the element's pixel size on the canvas: size the box to the effect itself — it must hold every frame of the motion (travel distance included) but stay no larger, and use the project canvas size only when the effect really fills the frame — then position it with transform.positionX/positionY. data-param slots stay editable, and media.save_fx saves source plus slots into the media library for reuse in both cases. Prefer this for editable text, CSS and GSAP/DOM animation; use code_render for live pixel effects and A/B transitions. Use add_media only for confirmed live-backend limitations or fixed media delivery. Keep the document small: animated HTML is re-rasterized every preview frame at full document cost — stay under ~1000 DOM elements / ~200KB (measured ~30fps at 1000 elements, ~20fps at 3000); prefer fewer nodes over large backgrounds, split complex visuals into multiple elements, and use static HTML when no animation is needed. Every insertion with new HTML is also saved into the project media library as a reusable .ocfx asset — pass a short readable name.",
 		args: {
-			html: "string? (complete self-contained HTML document; required unless presetId is given)",
-			presetId:
-				"string? (saved preset from html.list_presets; replaces html)",
-			name: "string? (short readable label; every new insertion is auto-saved as a reusable effect preset under this name)",
+			html: "string (complete self-contained HTML document)",
+			name: "string? (short readable label; also the media library asset name)",
 			startTime: "seconds? (default 0)",
 			duration: "seconds? (default editor default)",
 			trackId: "string? (omit for auto placement)",
 			params: "object? (initial values for data-param slots)",
 		},
-		run: ({ editor, args }) => {
+		run: async ({ editor, args }) => {
 			const requestedTrackId =
 				typeof args.trackId === "string" && args.trackId.length > 0
 					? args.trackId
 					: null;
-			const presetId =
-				typeof args.presetId === "string" && args.presetId.length > 0
-					? args.presetId
-					: null;
-			let html: string;
-			let name = "HTML 特效";
-			let intrinsicWidth: number;
-			let intrinsicHeight: number;
-			let params: Record<string, unknown>;
-			if (presetId) {
-				const preset = editor.project
-					.getHtmlPresets()
-					.find((item) => item.id === presetId);
-				if (!preset) {
-					throw new Error(
-						`Unknown presetId: ${presetId}. Use html.list_presets to see saved presets.`,
-					);
-				}
-				html = preset.html;
-				name = preset.name;
-				intrinsicWidth = preset.intrinsicWidth;
-				intrinsicHeight = preset.intrinsicHeight;
-				params = {
-					...preset.params,
-					// opacity is transient timeline state, not part of the effect
-					// design: a preset saved while its element was faded out would
-					// otherwise insert invisible copies. Explicit caller params
-					// still win.
-					opacity: 1,
-					...((args.params as Record<string, unknown> | undefined) ?? {}),
-				};
-			} else {
-				html = requireString(args.html, "html");
-				validateHtmlEffectSource({ html });
-				const size = resolveHtmlSize({ html });
-				intrinsicWidth = size.width;
-				intrinsicHeight = size.height;
-				name =
-					typeof args.name === "string" && args.name.length > 0
-						? args.name
-						: name;
-				params = {
-					...((args.params as Record<string, unknown> | undefined) ?? {}),
-				};
-			}
-			// New HTML (not a presetId reuse) is auto-saved as a reusable preset, so
-			// agent output lands in the Effects panel generated section by default.
-			// The element records the preset as its origin, so removing the preset
-			// can cascade to these instances.
-			const savedPresetId = presetId ?? generateUUID();
+			const html = requireString(args.html, "html");
+			validateHtmlEffectSource({ html });
+			const size = resolveHtmlSize({ html });
+			const intrinsicWidth = size.width;
+			const intrinsicHeight = size.height;
+			const name =
+				typeof args.name === "string" && args.name.length > 0
+					? args.name
+					: "HTML 特效";
+			const params: Record<string, unknown> = {
+				...((args.params as Record<string, unknown> | undefined) ?? {}),
+			};
 			const element = {
 				type: "html",
 				name,
 				html,
-				presetId: savedPresetId,
 				intrinsicWidth,
 				intrinsicHeight,
 				startTime: toTicks(
@@ -1483,30 +1421,27 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				? { mode: "explicit", trackId: requestedTrackId }
 				: { mode: "auto", trackType: "graphic" };
 			const inserted = insertAndSelect(editor, element, placement);
-			if (!presetId) {
-				editor.project.setHtmlPresets({
-					presets: [
-						...editor.project.getHtmlPresets(),
-						{
-							id: savedPresetId,
-							name,
-							html,
-							// Snapshots must not freeze transient opacity into the
-							// template (see the presetId branch above).
-							params: { ...params, opacity: 1 } as never,
-							intrinsicWidth,
-							intrinsicHeight,
-						},
-					],
-				});
-			}
+			// 产物默认进素材库（.ocfx 单文件包），可导出、跨项目导入复用。
+			const asset = await saveFxAssetToLibrary({
+				editor,
+				pkg: {
+					format: FX_FORMAT,
+					version: FX_FORMAT_VERSION,
+					kind: "html",
+					name,
+					html,
+					params: toFxParams(params),
+					intrinsicWidth,
+					intrinsicHeight,
+				},
+			});
 			const warnings = [
 				...largeAnimatedHtmlWarnings({ html }),
 				...htmlAnimationWarnings({ html }),
 			];
 			return {
 				...inserted,
-				...(presetId ? {} : { presetId: savedPresetId }),
+				...(asset ? { assetId: asset.id } : {}),
 				...(warnings.length > 0 ? { warnings } : {}),
 			};
 		},
@@ -1616,7 +1551,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				if (width <= 0 || height <= 0) throw new Error("Media dimensions must be positive");
 				const sourceDuration = processed[0].type === "video" ? toTicks(requireNumber(processed[0].duration, "video duration")) : undefined;
 				if (sourceDuration != null && sourceDuration < duration) throw new Error("Rendered video is shorter than the requested window");
-				asset = { ...processed[0], id: generateUUID(), ephemeral: true };
+				asset = { ...processed[0], id: generateUUID() };
 				await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
 				validateContext();
 				const base = { id: generateUUID(), name, mediaId: asset.id, startTime, duration, trimStart: toTicks(0), trimEnd: toTicks(0), params: {} };
@@ -1656,103 +1591,85 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 		},
 	},
 
-	"html.list_presets": {
+	"media.save_fx": {
 		description:
-			"List this project's saved HTML effects (the reusable shelf shown in the effects panel). Reuse one by passing its id as presetId to timeline.add_html.",
-		run: ({ editor }) => ({
-			presets: editor.project.getHtmlPresets().map((preset) => ({
-				id: preset.id,
-				name: preset.name,
-				params: preset.params,
-				intrinsicWidth: preset.intrinsicWidth,
-				intrinsicHeight: preset.intrinsicHeight,
-			})),
-		}),
-	},
-
-	"html.save_preset": {
-		description:
-			"Save an existing HTML element into this project's effects shelf so it can be reused later (timeline.add_html presetId). Takes a snapshot of the current HTML and param values.",
+			"Snapshot an existing live HTML or code element into the project media library as a reusable .ocfx asset (exportable from the media panel and importable into other projects). Use it after editing an element so the library copy matches the current source; timeline.add_html and code_render generator mode already save their own output.",
 		args: {
 			trackId: "string",
 			elementId: "string",
 			name: "string? (defaults to the element name)",
 		},
-		run: ({ editor, args }) => {
+		run: async ({ editor, args }) => {
 			const trackId = requireString(args.trackId, "trackId");
 			const elementId = requireString(args.elementId, "elementId");
 			const element = findElement(editor, trackId, elementId);
-			if (element.type !== "html") {
-				throw new Error(`Element ${elementId} is not an html element`);
+			const name =
+				typeof args.name === "string" && args.name.length > 0
+					? args.name
+					: ((element.name as string | undefined) ?? "特效");
+			const duration =
+				typeof element.duration === "number"
+					? element.duration / TICKS_PER_SECOND
+					: undefined;
+			if (element.type === "html") {
+				const html = requireString(element.html, "element.html");
+				const size = resolveHtmlSize({ html });
+				const asset = await saveFxAssetToLibrary({
+					editor,
+					pkg: {
+						format: FX_FORMAT,
+						version: FX_FORMAT_VERSION,
+						kind: "html",
+						name,
+						html,
+						params: toFxParams(element.params),
+						intrinsicWidth:
+							typeof element.intrinsicWidth === "number"
+								? element.intrinsicWidth
+								: size.width,
+						intrinsicHeight:
+							typeof element.intrinsicHeight === "number"
+								? element.intrinsicHeight
+								: size.height,
+						duration,
+					},
+				});
+				return { assetId: asset?.id ?? null, name };
 			}
-			const html = requireString(element.html, "element.html");
-			const size = resolveHtmlSize({ html });
-			const preset = {
-				id: generateUUID(),
-				name:
-					typeof args.name === "string" && args.name.length > 0
-						? args.name
-						: ((element.name as string | undefined) ?? "HTML 特效"),
-				html,
-				// Snapshots must not freeze transient opacity into the template:
-				// saving an element while it is faded out would otherwise yield a
-				// preset that inserts invisible copies.
-				params: { ...(element.params ?? {}), opacity: 1 } as never,
-				intrinsicWidth:
-					typeof element.intrinsicWidth === "number"
-						? element.intrinsicWidth
-						: size.width,
-				intrinsicHeight:
-					typeof element.intrinsicHeight === "number"
-						? element.intrinsicHeight
-						: size.height,
-			};
-			editor.project.setHtmlPresets({
-				presets: [...editor.project.getHtmlPresets(), preset],
-			});
-			return { presetId: preset.id, name: preset.name };
-		},
-	},
-
-	"html.remove_preset": {
-		description:
-			"Remove a saved HTML effect from this project's effects shelf. Elements inserted from the preset stay independent snapshots, but the removal cascades to them by default only when explicitly allowed: if instances exist on the timeline and cascade is not true, the call fails and reports the instance count (ask the user, then retry with cascade: true to delete preset and instances together as one undo).",
-		args: {
-			presetId: "string",
-			cascade:
-				"boolean? (also delete timeline elements inserted from this preset; required when such instances exist)",
-		},
-		run: ({ editor, args }) => {
-			const presetId = requireString(args.presetId, "presetId");
-			const presets = editor.project.getHtmlPresets();
-			const preset = presets.find((item) => item.id === presetId);
-			if (!preset) {
-				throw new Error(`Unknown presetId: ${presetId}`);
+			if (element.type === "code") {
+				const code = requireString(element.code, "element.code");
+				const asset = await saveFxAssetToLibrary({
+					editor,
+					pkg: {
+						format: FX_FORMAT,
+						version: FX_FORMAT_VERSION,
+						kind: "code",
+						name,
+						code,
+						codeParams: toPrimitiveParams(element.codeParams),
+						...(typeof element.intrinsicWidth === "number"
+							? { intrinsicWidth: element.intrinsicWidth }
+							: {}),
+						...(typeof element.intrinsicHeight === "number"
+							? { intrinsicHeight: element.intrinsicHeight }
+							: {}),
+						duration,
+					},
+				});
+				return { assetId: asset?.id ?? null, name };
 			}
-			const { command, instances } = buildRemoveHtmlPresetCommand({
-				tracks: editor.scenes.getActiveScene().tracks,
-				presetId,
-			});
-			if (instances.length > 0 && args.cascade !== true) {
-				throw new Error(
-					`Effect preset "${preset.name}" is used by ${instances.length} element(s) on the timeline. Pass cascade: true to delete them together (single undo).`,
-				);
-			}
-			editor.command.execute({ command });
-			return { removed: true, removedElements: instances.length };
+			throw new Error(`Element ${elementId} is not an html or code element`);
 		},
 	},
 
 	"html.update": {
 		description:
-			"Update a live HTML effect element: replace its HTML source (html) and/or set values for its data-param slots (params). Omit html to only change variable values. When the element was inserted from a saved effect preset, the preset on the effects shelf is refreshed to match by default, so the reusable entry keeps showing the latest version — pass updatePreset: false to edit the element only.",
+			"Update a live HTML effect element: replace its HTML source (html) and/or set values for its data-param slots (params). Omit html to only change variable values. The element is an independent snapshot — call media.save_fx to refresh the reusable .ocfx copy in the media library.",
 		args: {
 			trackId: "string",
 			elementId: "string",
 			html: "string? (replacement complete HTML document)",
 			params: "object? (values for data-param slots)",
-			updatePreset:
-				"boolean? (default true: also refresh the saved preset this element was inserted from, when one exists)",
 		},
 		run: ({ editor, args }) => {
 			const trackId = requireString(args.trackId, "trackId");
@@ -1776,12 +1693,8 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			editor.timeline.updateElements({
 				updates: [{ trackId, elementId, patch }],
 			});
-			const presetUpdated =
-				args.updatePreset !== false &&
-				syncOriginPreset({ editor, trackId, elementId });
 			return {
 				updated: true,
-				...(presetUpdated ? { presetUpdated: true } : {}),
 				...(warnings.length > 0 ? { warnings } : {}),
 			};
 		},
@@ -2142,12 +2055,13 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 					args.startTime === undefined
 						? 0
 						: requireNumber(args.startTime, "startTime");
+				const name =
+					typeof args.name === "string" && args.name.trim()
+						? args.name
+						: "代码生成器";
 				const element: CreateTimelineElement = {
 					type: "code",
-					name:
-						typeof args.name === "string" && args.name.trim()
-							? args.name
-							: "代码生成器",
+					name,
 					startTime: mediaTimeFromSeconds({ seconds: startTime }),
 					duration: mediaTimeFromSeconds({ seconds: duration }),
 					trimStart: mediaTimeFromSeconds({ seconds: 0 }),
@@ -2159,7 +2073,24 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				const placement: InsertElementParams["placement"] = trackId
 					? { mode: "explicit", trackId }
 					: { mode: "auto", trackType: "graphic" };
-				return { mode, ...insertAndSelect(editor, element, placement) };
+				const inserted = insertAndSelect(editor, element, placement);
+				// 产物默认进素材库（.ocfx 单文件包），可导出、跨项目导入复用。
+				// 本命令保持同步契约，素材入库在后台完成，失败只记日志不影响落位。
+				void saveFxAssetToLibrary({
+					editor,
+					pkg: {
+						format: FX_FORMAT,
+						version: FX_FORMAT_VERSION,
+						kind: "code",
+						name,
+						code,
+						codeParams: toPrimitiveParams(codeParams),
+						duration,
+					},
+				}).catch((error) => {
+					console.error("Failed to save generator code as fx asset:", error);
+				});
+				return { mode, ...inserted };
 			}
 
 			if (mode === "effect") {
@@ -2865,14 +2796,12 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"media.import": {
 		description:
-			"Import a media file into the project: either inline base64 or downloaded from the agent gateway (url, e.g. as returned by add_media). Returns the imported asset ids.",
+			"Import a media file into the project: either inline base64 or downloaded from the agent gateway (url, e.g. as returned by add_media). Returns the imported asset ids. Imported assets show up in the media panel and can be exported from there.",
 		args: {
 			name: "string (file name)",
 			dataBase64: "string?",
 			url: "string? (gateway artifact URL, e.g. from add_media)",
 			mimeType: "string?",
-			ephemeral:
-				"boolean? (hide from the media panel — agent-generated fx assets are listed in the Effects panel generated section instead)",
 		},
 		run: async ({ editor, args }) => {
 			const name = requireString(args.name, "name");
@@ -2900,9 +2829,6 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			const projectId = editor.project.getActive().metadata.id;
 			const imported: Array<{ id: string; name: string; type: string }> = [];
 			for (const asset of processed) {
-				if (args.ephemeral === true) {
-					asset.ephemeral = true;
-				}
 				const added = await editor.media.addMediaAsset({
 					projectId,
 					asset,
@@ -3327,7 +3253,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"media.list": {
 		description:
-			"List imported media assets. To get render-machine-accessible footage of a video for clip-window baking (transitions), use media.supply_window instead.",
+			"List imported media assets, including agent-generated fx assets (type fx: reusable .ocfx code packages for live HTML / Canvas2D code). To get render-machine-accessible footage of a video for clip-window baking (transitions), use media.supply_window instead.",
 		run: ({ editor }) => ({
 			assets: editor.media.getAssets().map((asset) => ({
 				id: asset.id,
@@ -3337,6 +3263,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				width: asset.width,
 				height: asset.height,
 				fps: asset.fps,
+				...(asset.fxKind ? { fxKind: asset.fxKind } : {}),
 				...(typeof asset.hasAudio === "boolean"
 					? { hasAudio: asset.hasAudio }
 					: {}),
@@ -3346,7 +3273,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"media.read": {
 		description:
-			"Read the VISUAL content of an imported media asset WITHOUT adding it to the timeline. For image assets returns the picture itself (downscaled, long edge 1280, transparency composited on white). For video assets returns one contact sheet of frames sampled across a time range (default the whole clip), each labelled with its timestamp; near-identical frames are dropped by default — same sampling semantics as preview.capture_sequence, narrow start/end for finer detail. Audio assets have no visual content — returns metadata only. Use this to look at library assets (e.g. the user's referenced 素材ID) instead of inserting them onto the timeline.",
+			"Read the VISUAL content of an imported media asset WITHOUT adding it to the timeline. For image assets returns the picture itself (downscaled, long edge 1280, transparency composited on white). For video assets returns one contact sheet of frames sampled across a time range (default the whole clip), each labelled with its timestamp; near-identical frames are dropped by default — same sampling semantics as preview.capture_sequence, narrow start/end for finer detail. Audio assets have no visual content — returns metadata only. Fx assets (type fx) return their stored preview thumbnail when one exists. Use this to look at library assets (e.g. the user's referenced 素材ID) instead of inserting them onto the timeline.",
 		args: {
 			id: "string (asset id from media.list / get_editor_state mediaAssets)",
 			start: "seconds? (video only: range start, default 0)",
@@ -3376,6 +3303,20 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 			if (asset.type === "audio") {
 				return { ...base, note: "Audio asset: no visual content." };
+			}
+
+			if (asset.type === "fx") {
+				return {
+					...base,
+					...(asset.fxKind ? { fxKind: asset.fxKind } : {}),
+					...(asset.thumbnailUrl
+						? {
+								dataUrl: asset.thumbnailUrl,
+								width: asset.width,
+								height: asset.height,
+							}
+						: { note: "Fx asset: no preview thumbnail available." }),
+				};
 			}
 
 			if (asset.type === "image") {

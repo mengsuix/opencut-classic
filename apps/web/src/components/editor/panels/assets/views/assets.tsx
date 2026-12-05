@@ -46,6 +46,8 @@ import {
 	useAssetsPanelStore,
 } from "@/components/editor/panels/assets/assets-panel-store";
 import { MASKABLE_ELEMENT_TYPES } from "@/timeline";
+import { downloadBlob } from "@/utils/browser";
+import { FX_FILE_EXTENSION, withFxExtension } from "@/media/fx";
 import type { MediaAsset } from "@/media/types";
 import { useT, type MessageKey } from "@/i18n";
 import { useAiChatStore } from "@/editor/ai/ai-chat-store";
@@ -58,6 +60,7 @@ import {
 	Image02Icon,
 	MusicNote03Icon,
 	Video01Icon,
+	CodeIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 
@@ -127,7 +130,7 @@ export function MediaView() {
 
 	const { isDragOver, dragProps, openFilePicker, fileInputProps } =
 		useFileUpload({
-			accept: "image/*,video/*,audio/*",
+			accept: `image/*,video/*,audio/*,${FX_FILE_EXTENSION}`,
 			multiple: true,
 			onFilesSelected: (files) => processFiles({ files }),
 		});
@@ -159,7 +162,7 @@ export function MediaView() {
 	};
 
 	const filteredMediaItems = useMemo(() => {
-		const filtered = mediaFiles.filter((item) => !item.ephemeral);
+		const filtered = [...mediaFiles];
 
 		filtered.sort((a, b) => {
 			let valueA: string | number;
@@ -299,6 +302,7 @@ function MediaAssetDraggable({
 			name: asset.name,
 			duration,
 			startTime,
+			fx: asset.fx,
 		});
 		editor.timeline.insertElement({
 			element,
@@ -353,11 +357,23 @@ function MediaItemWithContextMenu({
 			? t("assets.deleteItems", { count: idsToDelete.length })
 			: t("common.delete");
 
+	const handleExport = () => {
+		// 单素材导出：fx 素材下载 .ocfx 包（可在其他项目导入复用），
+		// 其余类型直接下载原始文件。
+		downloadBlob({
+			blob: item.file,
+			filename:
+				item.type === "fx" ? withFxExtension({ name: item.name }) : item.name,
+		});
+	};
+
 	return (
 		<ContextMenu>
 			<ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
 			<ContextMenuContent>
-				<ContextMenuItem>{t("assets.exportClips")}</ContextMenuItem>
+				<ContextMenuItem onClick={handleExport}>
+					{t("assets.exportAsset")}
+				</ContextMenuItem>
 				<ContextMenuItem
 					variant="destructive"
 					onClick={(event: React.MouseEvent<HTMLDivElement>) =>
@@ -528,6 +544,36 @@ export function MediaPreview({
 			<MediaTypePlaceholder
 				icon={MusicNote03Icon}
 				label={t("assets.typeAudio")}
+				duration={item.duration}
+				variant="bordered"
+			/>
+		);
+	}
+
+	if (item.type === "fx") {
+		if (item.thumbnailUrl) {
+			return (
+				<div className="relative size-full">
+					<Image
+						src={item.thumbnailUrl}
+						alt={item.name}
+						fill
+						sizes="100vw"
+						className="rounded object-contain"
+						loading="lazy"
+						unoptimized
+					/>
+					{shouldShowDurationBadge ? (
+						<MediaDurationBadge duration={item.duration} />
+					) : null}
+				</div>
+			);
+		}
+
+		return (
+			<MediaTypePlaceholder
+				icon={CodeIcon}
+				label={t("assets.typeFx")}
 				duration={item.duration}
 				variant="bordered"
 			/>

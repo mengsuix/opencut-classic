@@ -1,8 +1,10 @@
 import { toast } from "sonner";
 import { t } from "@/i18n";
 import { getMediaTypeFromFile } from "@/media/media-utils";
+import { parseFxPackage, type FxKind, type FxPackage } from "@/media/fx";
 import { formatStorageBytes } from "@/services/storage/quota";
 import { storageService } from "@/services/storage/service";
+import { loadHtmlSource } from "@/services/renderer/nodes/html-node";
 import type { MediaAsset } from "@/media/types";
 import { readVideoFile } from "./mediabunny";
 import type { VideoFileData } from "./mediabunny";
@@ -84,6 +86,36 @@ async function generateImageThumbnail({
 	});
 }
 
+async function generateFxThumbnail({
+	pkg,
+}: {
+	pkg: FxPackage;
+}): Promise<string | undefined> {
+	if (pkg.kind !== "html" || !pkg.html) return undefined;
+	if (!pkg.intrinsicWidth || !pkg.intrinsicHeight) return undefined;
+	try {
+		const rendered = await loadHtmlSource({
+			html: pkg.html,
+			params: pkg.params ?? {},
+			width: pkg.intrinsicWidth,
+			height: pkg.intrinsicHeight,
+			// 静态 HTML 忽略 seconds；带动画的 HTML 取开场之后的一帧，避免空白缩略图。
+			seconds: 0.5,
+		});
+		if (rendered.width <= 0 || rendered.height <= 0) return undefined;
+		return renderThumbnailDataUrl({
+			width: rendered.width,
+			height: rendered.height,
+			draw: ({ context, width, height }) => {
+				context.drawImage(rendered.source, 0, 0, width, height);
+			},
+		});
+	} catch (error) {
+		console.warn("Failed to render fx thumbnail:", error);
+		return undefined;
+	}
+}
+
 export async function processMediaAssets({
 	files,
 	onProgress,
@@ -126,6 +158,8 @@ export async function processMediaAssets({
 		let height: number | undefined;
 		let fps: number | undefined;
 		let hasAudio: boolean | undefined;
+		let fx: FxPackage | undefined;
+		let fxKind: FxKind | undefined;
 
 		try {
 			if (fileType === "image") {
@@ -164,6 +198,13 @@ export async function processMediaAssets({
 				}
 			} else if (fileType === "audio") {
 				duration = await getMediaDuration({ file });
+			} else if (fileType === "fx") {
+				fx = parseFxPackage({ text: await file.text() });
+				fxKind = fx.kind;
+				width = fx.intrinsicWidth;
+				height = fx.intrinsicHeight;
+				duration = fx.duration;
+				thumbnailUrl = await generateFxThumbnail({ pkg: fx });
 			}
 
 			processedAssets.push({
@@ -177,6 +218,7 @@ export async function processMediaAssets({
 				height,
 				fps,
 				hasAudio,
+				...(fx ? { fx, fxKind } : {}),
 			});
 
 			await new Promise((resolve) => setTimeout(resolve, 0));
@@ -188,7 +230,9 @@ export async function processMediaAssets({
 			}
 		} catch (error) {
 			console.error("Error processing file:", file.name, error);
-			toast.error(t("toasts.fileFailedToProcess", { name: file.name }));
+			toast.error(t("toasts.fileFailedToProcess", { name: file.name }), {
+				description: error instanceof Error ? error.message : undefined,
+			});
 			URL.revokeObjectURL(url);
 		}
 	}

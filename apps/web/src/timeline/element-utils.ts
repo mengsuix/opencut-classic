@@ -12,9 +12,12 @@ import {
 	type CreateVideoElement,
 	type CreateImageElement,
 	type CreateStickerElement,
+	type CreateHtmlElement,
+	type CreateCodeElement,
 	type CreateUploadAudioElement,
 	type CreateLibraryAudioElement,
 	type TextElement,
+	type ElementType,
 	type SceneTracks,
 	type TimelineElement,
 	type AudioElement,
@@ -26,7 +29,8 @@ import {
 	type UploadAudioElement,
 } from "@/timeline";
 import { DEFAULTS } from "@/timeline/defaults";
-import type { MediaType } from "@/media/types";
+import type { FxPackage } from "@/media/fx";
+import type { MediaAsset, MediaType } from "@/media/types";
 import { buildDefaultEffectInstance } from "@/effects";
 import { buildDefaultGraphicInstance } from "@/graphics";
 import type { ParamValues } from "@/params";
@@ -302,6 +306,70 @@ function buildUploadAudioElement({
 	return element;
 }
 
+function buildFxElement({
+	fx,
+	name,
+	duration,
+	startTime,
+}: {
+	fx: FxPackage | undefined;
+	name: string;
+	duration: MediaTime;
+	startTime: MediaTime;
+}): CreateHtmlElement | CreateCodeElement {
+	if (!fx) {
+		throw new Error("特效素材缺少可解析的 .ocfx 包内容");
+	}
+	if (fx.kind === "html") {
+		if (!fx.html || !fx.intrinsicWidth || !fx.intrinsicHeight) {
+			throw new Error("特效素材的 HTML 包缺少源码或尺寸");
+		}
+		return {
+			type: "html",
+			name,
+			html: fx.html,
+			// opacity 是时间线上的瞬时状态，不能随包冻结，否则会插入不可见的副本。
+			params: { ...(fx.params ?? {}), opacity: 1 },
+			intrinsicWidth: fx.intrinsicWidth,
+			intrinsicHeight: fx.intrinsicHeight,
+			startTime,
+			duration,
+			trimStart: ZERO_MEDIA_TIME,
+			trimEnd: ZERO_MEDIA_TIME,
+		};
+	}
+	if (!fx.code) {
+		throw new Error("特效素材的代码包缺少源码");
+	}
+	return {
+		type: "code",
+		name,
+		code: fx.code,
+		codeParams: fx.codeParams ?? {},
+		...(fx.intrinsicWidth !== undefined
+			? { intrinsicWidth: fx.intrinsicWidth }
+			: {}),
+		...(fx.intrinsicHeight !== undefined
+			? { intrinsicHeight: fx.intrinsicHeight }
+			: {}),
+		params: {},
+		startTime,
+		duration,
+		trimStart: ZERO_MEDIA_TIME,
+		trimEnd: ZERO_MEDIA_TIME,
+	};
+}
+
+/** 素材插入时间线后对应的元素类型（fx 素材按包内 kind 落到 html / code 元素）。 */
+export function getElementTypeForMedia({
+	asset,
+}: {
+	asset: Pick<MediaAsset, "type" | "fx">;
+}): ElementType {
+	if (asset.type !== "fx") return asset.type;
+	return asset.fx?.kind === "code" ? "code" : "html";
+}
+
 export function buildElementFromMedia({
 	mediaId,
 	mediaType,
@@ -309,6 +377,7 @@ export function buildElementFromMedia({
 	duration,
 	startTime,
 	buffer,
+	fx,
 }: {
 	mediaId: string;
 	mediaType: MediaType;
@@ -316,6 +385,7 @@ export function buildElementFromMedia({
 	duration: MediaTime;
 	startTime: MediaTime;
 	buffer?: AudioBuffer;
+	fx?: FxPackage;
 }): CreateTimelineElement {
 	switch (mediaType) {
 		case "audio":
@@ -330,6 +400,8 @@ export function buildElementFromMedia({
 			return buildVideoElement({ mediaId, name, duration, startTime });
 		case "image":
 			return buildImageElement({ mediaId, name, duration, startTime });
+		case "fx":
+			return buildFxElement({ fx, name, duration, startTime });
 	}
 }
 
@@ -376,25 +448,6 @@ export function collectMediaInstances({
 	for (const track of [tracks.main, ...tracks.overlay, ...tracks.audio]) {
 		for (const element of track.elements) {
 			if (hasMediaId(element) && element.mediaId === mediaId) {
-				result.push({ trackId: track.id, elementId: element.id });
-			}
-		}
-	}
-	return result;
-}
-
-/** Timeline elements inserted from a given HTML effect preset. */
-export function collectHtmlPresetInstances({
-	tracks,
-	presetId,
-}: {
-	tracks: SceneTracks;
-	presetId: string;
-}): { trackId: string; elementId: string }[] {
-	const result: { trackId: string; elementId: string }[] = [];
-	for (const track of [tracks.main, ...tracks.overlay, ...tracks.audio]) {
-		for (const element of track.elements) {
-			if (element.type === "html" && element.presetId === presetId) {
 				result.push({ trackId: track.id, elementId: element.id });
 			}
 		}

@@ -30,6 +30,8 @@ import { loadFonts } from "@/fonts/google-fonts";
 import { DEFAULTS } from "@/timeline/defaults";
 import { getElementFontFamilies } from "@/timeline/element-utils";
 import { getRaisedProjectFpsForImportedMedia } from "@/fps/utils";
+import { processMediaAssets } from "@/media/processing";
+import { buildFxFile, FX_FORMAT, FX_FORMAT_VERSION } from "@/media/fx";
 import type { MediaAsset } from "@/media/types";
 
 /** Stable empty reference so subscription snapshots don't churn. */
@@ -211,6 +213,8 @@ export class ProjectManager {
 
 			await this.editor.media.loadProjectMedia({ projectId: id });
 
+			await this.migrateHtmlPresetsToFxAssets({ project });
+
 			// Web fonts come from a CDN; don't hold the editor on them. The preview
 			// redraws once they land, and final-image paths await them separately.
 			const fontsLoaded = loadFonts({
@@ -245,6 +249,58 @@ export class ProjectManager {
 			this.notify();
 			this.editor.save.resume();
 		}
+	}
+
+	/**
+	 * 一次性迁移：把旧的工程级 htmlPresets（特效面板"生成特效"）转成素材库里的
+	 * fx 素材。全部成功后才清空 htmlPresets，中途失败则保留原数据下次重试。
+	 */
+	private async migrateHtmlPresetsToFxAssets({
+		project,
+	}: {
+		project: TProject;
+	}): Promise<void> {
+		const presets = project.htmlPresets ?? [];
+		if (presets.length === 0) return;
+
+		const projectId = project.metadata.id;
+		let migratedCount = 0;
+		for (const preset of presets) {
+			try {
+				const [processed] = await processMediaAssets({
+					files: [
+						buildFxFile({
+							pkg: {
+								format: FX_FORMAT,
+								version: FX_FORMAT_VERSION,
+								kind: "html",
+								name: preset.name,
+								html: preset.html,
+								// opacity 是时间线瞬时状态，不能随包冻结。
+								params: { ...preset.params, opacity: 1 },
+								intrinsicWidth: preset.intrinsicWidth,
+								intrinsicHeight: preset.intrinsicHeight,
+							},
+						}),
+					],
+				});
+				if (!processed) continue;
+				const added = await this.editor.media.addMediaAsset({
+					projectId,
+					asset: processed,
+				});
+				if (added) migratedCount += 1;
+			} catch (error) {
+				console.error("Failed to migrate HTML preset to fx asset:", error);
+			}
+		}
+
+		if (migratedCount !== presets.length) return;
+		if (this.active?.metadata.id !== projectId) return;
+
+		this.active = { ...this.active, htmlPresets: [] };
+		this.notify();
+		await this.saveCurrentProject();
 	}
 
 	async saveCurrentProject(): Promise<void> {

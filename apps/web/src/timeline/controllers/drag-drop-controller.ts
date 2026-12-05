@@ -13,6 +13,7 @@ import {
 	buildStickerElement,
 	buildElementFromMedia,
 	buildEffectElement,
+	getElementTypeForMedia,
 } from "@/timeline/element-utils";
 import {
 	AddTrackCommand,
@@ -94,8 +95,10 @@ interface TimelineCoords {
 
 function elementTypeFromDrag({
 	dragData,
+	mediaAssets,
 }: {
 	dragData: TimelineDragData;
+	mediaAssets: MediaAsset[];
 }): ElementType {
 	switch (dragData.type) {
 		case "text":
@@ -106,8 +109,11 @@ function elementTypeFromDrag({
 			return "sticker";
 		case "effect":
 			return "effect";
-		case "media":
-			return dragData.mediaType;
+		case "media": {
+			if (dragData.mediaType !== "fx") return dragData.mediaType;
+			const asset = mediaAssets.find((item) => item.id === dragData.id);
+			return getElementTypeForMedia({ asset: asset ?? { type: "fx" } });
+		}
 	}
 }
 
@@ -213,10 +219,11 @@ export class DragDropController {
 			return;
 		}
 
-		const elementType = elementTypeFromDrag({ dragData });
+		const mediaAssets = this.config.getMediaAssets();
+		const elementType = elementTypeFromDrag({ dragData, mediaAssets });
 		const duration = getDurationForDrag({
 			dragData,
-			mediaAssets: this.config.getMediaAssets(),
+			mediaAssets,
 		});
 		const targetElementTypes = getTargetElementTypesForDrag({ dragData });
 
@@ -514,13 +521,18 @@ export class DragDropController {
 		if (!mediaAsset) return;
 
 		const trackType: TrackType =
-			dragData.mediaType === "audio" ? "audio" : "video";
+			dragData.mediaType === "audio"
+				? "audio"
+				: dragData.mediaType === "fx"
+					? "graphic"
+					: "video";
 		const element = buildElementFromMedia({
 			mediaId: mediaAsset.id,
 			mediaType: mediaAsset.type,
 			name: mediaAsset.name,
 			duration: toElementDurationTicks({ seconds: mediaAsset.duration }),
 			startTime: target.xPosition,
+			fx: mediaAsset.fx,
 		});
 		this.insertAtTarget({ element, target, trackType });
 	}
@@ -596,7 +608,7 @@ export class DragDropController {
 					const currentTime = this.config.getCurrentPlayheadTime();
 
 					const reuseMainTrackId =
-						createdAsset.type !== "audio" &&
+						(createdAsset.type === "video" || createdAsset.type === "image") &&
 						sceneTracks.overlay.length === 0 &&
 						sceneTracks.audio.length === 0 &&
 						sceneTracks.main.elements.length === 0
@@ -612,13 +624,14 @@ export class DragDropController {
 								name: createdAsset.name,
 								duration,
 								startTime: currentTime,
+								fx: createdAsset.fx,
 							}),
 						});
 						continue;
 					}
 
 					const dropTarget = computeDropTarget({
-						elementType: createdAsset.type,
+						elementType: getElementTypeForMedia({ asset: createdAsset }),
 						mouseX,
 						mouseY,
 						tracks: sceneTracks,
@@ -633,7 +646,11 @@ export class DragDropController {
 					});
 
 					const trackType: TrackType =
-						createdAsset.type === "audio" ? "audio" : "video";
+						createdAsset.type === "audio"
+							? "audio"
+							: createdAsset.type === "fx"
+								? "graphic"
+								: "video";
 					this.insertAtTarget({
 						element: buildElementFromMedia({
 							mediaId: createdAsset.id,
@@ -641,6 +658,7 @@ export class DragDropController {
 							name: createdAsset.name,
 							duration,
 							startTime: dropTarget.xPosition,
+							fx: createdAsset.fx,
 						}),
 						target: dropTarget,
 						trackType,
