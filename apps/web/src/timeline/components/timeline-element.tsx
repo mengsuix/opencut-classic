@@ -105,11 +105,13 @@ import { useT } from "@/i18n";
 
 const KEYFRAME_INDICATOR_MIN_WIDTH_PX = 40;
 const ELEMENT_RING_WIDTH_PX = 1.5;
-/** Selection outline: the primary blue, dashed and flowing. */
+/**
+ * Selection outline: a solid white ring on a dark edge. Static on purpose —
+ * marching dashes read as "pending" and a blue ring disappears on the blue
+ * effect track.
+ */
 const SELECTED_RING_WIDTH_PX = 2;
-const SELECTED_DASH_PX = 6;
-const SELECTED_DASH_GAP_PX = 4;
-const SELECTED_DASH_FLOW_SECONDS = 0.6;
+const SELECTED_RING_EDGE_PX = 1;
 
 const PixelsPerSecondContext = createContext<number | null>(null);
 const THUMBNAIL_ASPECT_RATIO = 16 / 9;
@@ -546,42 +548,6 @@ export const TimelineElement = memo(function TimelineElement({
 	);
 });
 
-/**
- * Marching dashed outline for the selected element. SVG + SMIL only: the flow
- * is declarative, so there is no JS per frame and no React re-render — just a
- * repaint of this element's border. Mounted only while selected.
- */
-function SelectionOutline() {
-	return (
-		<svg
-			className="pointer-events-none absolute inset-0 size-full overflow-visible"
-			viewBox="0 0 100 100"
-			preserveAspectRatio="none"
-			aria-hidden
-		>
-			<rect
-				x="0"
-				y="0"
-				width="100"
-				height="100"
-				fill="none"
-				stroke="var(--primary)"
-				strokeWidth={SELECTED_RING_WIDTH_PX}
-				strokeDasharray={`${SELECTED_DASH_PX} ${SELECTED_DASH_GAP_PX}`}
-				vectorEffect="non-scaling-stroke"
-			>
-				<animate
-					attributeName="stroke-dashoffset"
-					from="0"
-					to={-(SELECTED_DASH_PX + SELECTED_DASH_GAP_PX)}
-					dur={`${SELECTED_DASH_FLOW_SECONDS}s`}
-					repeatCount="indefinite"
-				/>
-			</rect>
-		</svg>
-	);
-}
-
 function ElementInner({
 	element,
 	displayElement,
@@ -637,14 +603,17 @@ function ElementInner({
 			<div
 				className="absolute inset-0 rounded-sm"
 				style={
-					isDropTarget
+					isSelected
 						? {
-								boxShadow: `0 0 0 ${ELEMENT_RING_WIDTH_PX * 2}px var(--primary)`,
+								boxShadow: `0 0 0 ${SELECTED_RING_WIDTH_PX}px #ffffff, 0 0 0 ${SELECTED_RING_WIDTH_PX + SELECTED_RING_EDGE_PX}px rgba(0, 0, 0, 0.65)`,
 							}
-						: undefined
+						: isDropTarget
+							? {
+									boxShadow: `0 0 0 ${ELEMENT_RING_WIDTH_PX * 2}px var(--primary)`,
+								}
+							: undefined
 				}
 			>
-				{isSelected && <SelectionOutline />}
 				<div
 					className={cn(
 						"absolute inset-0 overflow-hidden rounded-sm",
