@@ -4,7 +4,6 @@ export type SnapPointType =
 	| "element-start"
 	| "element-end"
 	| "playhead"
-	| "bookmark"
 	| "keyframe";
 
 export interface SnapPoint {

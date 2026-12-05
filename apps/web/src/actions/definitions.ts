@@ -183,12 +183,6 @@ export const ACTIONS = {
 		},
 		category: "selection",
 	},
-	"toggle-bookmark": {
-		get description() {
-			return t("shell.actionToggleBookmark");
-		},
-		category: "timeline",
-	},
 	undo: {
 		get description() {
 			return t("shell.actionUndo");

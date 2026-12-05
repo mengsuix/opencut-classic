@@ -38,7 +38,6 @@ import { useTimelineStore } from "@/timeline/timeline-store";
 import { useUserMarksStore } from "@/editor/user-marks-store";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
-	Bookmark02Icon,
 	CursorAddSelection01Icon,
 	Delete02Icon,
 	SnowIcon,
@@ -128,9 +127,6 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 	);
 	const { selectedElements } = useElementSelection();
 	const graphEditor = useGraphEditorController();
-	const isCurrentlyBookmarked = useEditor((e) =>
-		e.scenes.isBookmarked({ time: e.playback.getCurrentTime() }),
-	);
 	const isRangeMarking = useUserMarksStore((s) => s.isRangeMarking);
 	const setRangeMarking = useUserMarksStore((s) => s.setRangeMarking);
 
@@ -302,21 +298,6 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 				/>
 
 				<div className="bg-border mx-1 h-6 w-px" />
-
-				<Tooltip>
-					<ToolbarButton
-						icon={<HugeiconsIcon icon={Bookmark02Icon} />}
-						isActive={isCurrentlyBookmarked}
-						tooltip={
-						isCurrentlyBookmarked
-							? t("timeline.removeBookmark")
-							: t("timeline.addBookmark")
-					}
-						onClick={({ event }) =>
-							handleAction({ action: "toggle-bookmark", event })
-						}
-					/>
-				</Tooltip>
 
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={CursorAddSelection01Icon} />}

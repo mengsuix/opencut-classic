@@ -6,8 +6,9 @@ import { useAiChatStore } from "@/editor/ai/ai-chat-store";
 import { TIMELINE_LAYERS } from "./layers";
 
 /**
- * Full-height highlights for the user's time-range marks (drag in the ruler
- * or tracks while in range-marking mode).
+ * Full-height highlights for the user's timeline marks: time ranges (drag in
+ * the ruler or tracks while in range-marking mode) and single-point marks,
+ * which render as a zero-width band — just the two borders.
  *
  * Rendered inside the scrollable tracks content: the horizontal position is
  * plain content coordinates, so native scrolling keeps it pixel-aligned with
@@ -17,24 +18,42 @@ import { TIMELINE_LAYERS } from "./layers";
  */
 export function TimeRangeOverlay({ zoomLevel }: { zoomLevel: number }) {
 	const references = useAiChatStore((s) => s.references);
-	const timeRanges = references.filter(
-		(reference) => reference.kind === "time-range",
-	);
+	const bands = references.flatMap((reference) => {
+		if (reference.kind === "time-range") {
+			return [
+				{
+					key: reference.refId,
+					startTime: reference.startTime,
+					endTime: reference.endTime,
+				},
+			];
+		}
+		if (reference.kind === "time-point") {
+			return [
+				{
+					key: reference.refId,
+					startTime: reference.time,
+					endTime: reference.time,
+				},
+			];
+		}
+		return [];
+	});
 	const draftTimeRange = useUserMarksStore((s) => s.draftTimeRange);
 
-	if (timeRanges.length === 0 && !draftTimeRange) {
+	if (bands.length === 0 && !draftTimeRange) {
 		return null;
 	}
 
 	const pixelsPerSecond = BASE_TIMELINE_PIXELS_PER_SECOND * zoomLevel;
-	const bands = [
-		...timeRanges.map((range) => ({ key: range.refId, ...range })),
+	const allBands = [
+		...bands,
 		...(draftTimeRange ? [{ key: "draft", ...draftTimeRange }] : []),
 	];
 
 	return (
 		<>
-			{bands.map((band) => (
+			{allBands.map((band) => (
 				<div
 					key={band.key}
 					className="border-primary/40 bg-primary/10 pointer-events-none absolute inset-y-0 border-x"

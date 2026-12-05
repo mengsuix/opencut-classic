@@ -47,7 +47,6 @@ export function useTimelinePlayhead({
 		getTracksScrollEl: () => tracksScrollRef.current,
 		getPlayheadEl: () => playheadRef?.current ?? null,
 		getSceneTracks: () => editor.scenes.getActiveScene().tracks,
-		getSceneBookmarks: () => editor.scenes.getActiveScene()?.bookmarks ?? [],
 		seek: (time) => editor.playback.seek({ time }),
 		setScrubbing: (scrubbing) =>
 			editor.playback.setScrubbing({ isScrubbing: scrubbing }),

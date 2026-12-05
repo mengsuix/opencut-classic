@@ -9,19 +9,11 @@ export type ElementRef = {
 	elementId: string;
 };
 
-export interface Bookmark {
-	time: MediaTime;
-	note?: string;
-	color?: string;
-	duration?: MediaTime;
-}
-
 export interface TScene {
 	id: string;
 	name: string;
 	isMain: boolean;
 	tracks: SceneTracks;
-	bookmarks: Bookmark[];
 	createdAt: Date;
 	updatedAt: Date;
 }

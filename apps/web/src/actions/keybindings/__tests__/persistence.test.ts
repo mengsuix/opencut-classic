@@ -84,7 +84,7 @@ describe("keybinding persistence", () => {
 			keybindings: new Map([
 				["space", "toggle-play"],
 				["x", "stop-playback"],
-				["b", "toggle-bookmark"],
+				["b", "toggle-elements-visibility-selected"],
 			]),
 			isCustomized: true,
 		});
@@ -95,7 +95,9 @@ describe("keybinding persistence", () => {
 
 		expect(decoded.keybindings.get("space")).toBe("toggle-play");
 		expect(decoded.keybindings.get("x")).toBe("stop-playback");
-		expect(decoded.keybindings.get("b")).toBe("toggle-bookmark");
+		expect(decoded.keybindings.get("b")).toBe(
+			"toggle-elements-visibility-selected",
+		);
 		expect(warnSpy).not.toHaveBeenCalled();
 	});
 });

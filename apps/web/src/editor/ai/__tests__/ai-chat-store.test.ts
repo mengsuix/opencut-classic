@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
 	buildReferencesBlock,
+	parseUserMessageContent,
 	useAiChatStore,
 } from "@/editor/ai/ai-chat-store";
 
@@ -136,5 +137,42 @@ describe("unified agent references", () => {
 			"[C1] 区域 time=5s rect=[0.1,0.2,0.3,0.4]",
 			"[T1] 时间范围 start=3s end=8s",
 		].join("\n"));
+	});
+
+	test("parses a sent message back into reference cards and instruction text", () => {
+		const block = [
+			"引用：",
+			"[M1] 素材「素材」 type=video duration=12s mediaId=m1",
+			"[E1] 元素「片段」 type=video trackId=v1 elementId=e1 range=1s~3s mediaId=m1",
+			"[C1] 区域 time=5s rect=[0.1,0.2,0.3,0.4]",
+			"[T1] 时间范围 start=3s end=8s",
+		].join("\n");
+
+		expect(
+			parseUserMessageContent(`${block}\n\n用户指令：\n把 E1 从 5 秒处剪开`),
+		).toEqual({
+			references: [
+				{ refId: "M1", kind: "media", name: "素材", type: "video", detail: "12s" },
+				{ refId: "E1", kind: "element", name: "片段", type: "video", detail: "1s~3s" },
+				{ refId: "C1", kind: "canvas", name: "画面区域", type: undefined, detail: "5s · [0.1,0.2,0.3,0.4]" },
+				{ refId: "T1", kind: "time-range", name: "时间范围", type: undefined, detail: "3s ~ 8s" },
+			],
+			text: "把 E1 从 5 秒处剪开",
+		});
+	});
+
+	test("leaves plain messages untouched", () => {
+		expect(parseUserMessageContent("给视频加一个字幕轨道")).toEqual({
+			references: [],
+			text: "给视频加一个字幕轨道",
+		});
+	});
+
+	test("rounds canvas rect coordinates for display", () => {
+		expect(
+			parseUserMessageContent(
+				"引用：\n[C1] 区域 time=1.583s rect=[0.4196263363486842,0.21296095914127422,0.5753522117382271,0.43992382271468145]\n\n用户指令：\n这里内容是啥？",
+			).references[0].detail,
+		).toBe("1.583s · [0.42,0.213,0.575,0.44]");
 	});
 });

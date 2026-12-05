@@ -66,17 +66,25 @@ export interface TimeRangeChatReference extends AiChatReferenceBase {
 	endTime: number;
 }
 
+/** 时间轴上的单点标记：只标一个时刻，没有范围。 */
+export interface TimePointChatReference extends AiChatReferenceBase {
+	kind: "time-point";
+	time: number;
+}
+
 export type AiChatReference =
 	| MediaChatReference
 	| ElementChatReference
 	| CanvasChatReference
-	| TimeRangeChatReference;
+	| TimeRangeChatReference
+	| TimePointChatReference;
 
 export type AiChatReferenceInput =
 	| Omit<MediaChatReference, "refId">
 	| Omit<ElementChatReference, "refId">
 	| Omit<CanvasChatReference, "refId">
-	| Omit<TimeRangeChatReference, "refId">;
+	| Omit<TimeRangeChatReference, "refId">
+	| Omit<TimePointChatReference, "refId">;
 
 interface AiChatState {
 	isOpen: boolean;
@@ -116,6 +124,7 @@ const REFERENCE_PREFIXES: Record<AiChatReference["kind"], string> = {
 	element: "E",
 	canvas: "C",
 	"time-range": "T",
+	"time-point": "P",
 };
 
 const nextReferenceNumbers: Record<AiChatReference["kind"], number> = {
@@ -123,6 +132,7 @@ const nextReferenceNumbers: Record<AiChatReference["kind"], number> = {
 	element: 1,
 	canvas: 1,
 	"time-range": 1,
+	"time-point": 1,
 };
 
 function resetReferenceNumbering() {
@@ -130,20 +140,14 @@ function resetReferenceNumbering() {
 	nextReferenceNumbers.element = 1;
 	nextReferenceNumbers.canvas = 1;
 	nextReferenceNumbers["time-range"] = 1;
+	nextReferenceNumbers["time-point"] = 1;
 }
 
 /** 页面刷新恢复同一会话时，沿用历史消息中的最大编号，避免重复指代。 */
 function retainReferenceNumbering(contents: string[]) {
 	for (const content of contents) {
-		for (const match of content.matchAll(/^\[([MECT])(\d+)\]/gm)) {
-			const kind =
-				match[1] === "M"
-					? "media"
-					: match[1] === "E"
-						? "element"
-						: match[1] === "C"
-							? "canvas"
-							: "time-range";
+		for (const match of content.matchAll(/^\[([MECTP])(\d+)\]/gm)) {
+			const kind = REFERENCE_KIND_BY_PREFIX[match[1]];
 			nextReferenceNumbers[kind] = Math.max(
 				nextReferenceNumbers[kind],
 				Number(match[2]) + 1,
@@ -185,6 +189,8 @@ function formatReferenceLine(reference: AiChatReference): string {
 			return `[${reference.refId}] 区域 time=${formatSeconds(reference.time)} rect=[${[reference.left, reference.top, reference.right, reference.bottom].join(",")}]`;
 		case "time-range":
 			return `[${reference.refId}] 时间范围 start=${formatSeconds(reference.startTime)} end=${formatSeconds(reference.endTime)}`;
+		case "time-point":
+			return `[${reference.refId}] 时间点 time=${formatSeconds(reference.time)}`;
 	}
 }
 
@@ -194,6 +200,109 @@ export function buildReferencesBlock(references: AiChatReference[]): string {
 		"引用：",
 		...references.map(formatReferenceLine),
 	].join("\n");
+}
+
+/** 展示用引用摘要：卡片只需要标识、名称与一行关键信息，不回放完整快照。 */
+export interface AiChatReferenceSummary {
+	refId: string;
+	kind: AiChatReference["kind"];
+	name: string;
+	type?: string;
+	detail: string;
+}
+
+const REFERENCE_KIND_BY_PREFIX: Record<string, AiChatReference["kind"]> = {
+	M: "media",
+	E: "element",
+	C: "canvas",
+	T: "time-range",
+	P: "time-point",
+};
+
+const REFERENCE_LINE = /^\[([MECTP])(\d+)\] (.*)$/;
+const NAMED_REFERENCE_BODY = /^(?:素材|元素)「(.*)」\s*(.*)$/;
+
+function parseReferenceParams(text: string): Record<string, string> {
+	const params: Record<string, string> = {};
+	for (const token of text.split(" ")) {
+		const index = token.indexOf("=");
+		if (index > 0) params[token.slice(0, index)] = token.slice(index + 1);
+	}
+	return params;
+}
+
+/** 区域坐标只用于展示，保留 3 位小数即可（发送内容仍带完整精度）。 */
+function formatRect(rect: string): string {
+	return rect.replace(/-?\d+\.\d+/g, (value) =>
+		String(Number(Number(value).toFixed(3))),
+	);
+}
+
+function parseReferenceLine(line: string): AiChatReferenceSummary | null {
+	const match = REFERENCE_LINE.exec(line);
+	if (!match) return null;
+	const kind = REFERENCE_KIND_BY_PREFIX[match[1]];
+	const named = NAMED_REFERENCE_BODY.exec(match[3]);
+	const params = parseReferenceParams(named ? named[2] : match[3]);
+	const detail = (() => {
+		switch (kind) {
+			case "media":
+				return params.duration ?? "";
+			case "element":
+				return params.range ?? "";
+			case "canvas":
+				return [
+					params.time,
+					params.rect ? formatRect(params.rect) : null,
+				]
+					.filter(Boolean)
+					.join(" · ");
+			case "time-range":
+				return [params.start, params.end].filter(Boolean).join(" ~ ");
+			case "time-point":
+				return params.time ?? "";
+		}
+	})();
+	return {
+		refId: `${match[1]}${match[2]}`,
+		kind,
+		name: named
+			? named[1]
+			: kind === "canvas"
+				? "画面区域"
+				: kind === "time-point"
+					? "时间点"
+					: "时间范围",
+		type: params.type,
+		detail,
+	};
+}
+
+const REFERENCES_HEADER = "引用：\n";
+const INSTRUCTION_SEPARATOR = "\n\n用户指令：\n";
+
+/** 把发出的引用块还原为卡片摘要 + 用户指令原文；无引用时原样返回文本。 */
+export function parseUserMessageContent(content: string): {
+	references: AiChatReferenceSummary[];
+	text: string;
+} {
+	if (!content.startsWith(REFERENCES_HEADER)) {
+		return { references: [], text: content };
+	}
+	const separatorIndex = content.indexOf(INSTRUCTION_SEPARATOR);
+	const block = content.slice(
+		REFERENCES_HEADER.length,
+		separatorIndex >= 0 ? separatorIndex : undefined,
+	);
+	const text =
+		separatorIndex >= 0
+			? content.slice(separatorIndex + INSTRUCTION_SEPARATOR.length)
+			: "";
+	const references = block
+		.split("\n")
+		.map(parseReferenceLine)
+		.filter((item): item is AiChatReferenceSummary => item !== null);
+	return { references, text };
 }
 
 export const useAiChatStore = create<AiChatState>()((set, get) => {

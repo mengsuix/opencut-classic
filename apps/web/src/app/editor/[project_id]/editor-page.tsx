@@ -19,12 +19,9 @@ import { usePanelStore } from "@/editor/panel-store";
 import { usePasteMedia } from "@/media/use-paste-media";
 import { MobileGate } from "@/components/editor/mobile-gate";
 import {
-	useCallback,
 	useEffect,
 	useMemo,
-	useRef,
 	useState,
-	useSyncExternalStore,
 } from "react";
 import { useEditor } from "@/editor/use-editor";
 import { useUserMarksStore } from "@/editor/user-marks-store";
@@ -33,18 +30,10 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { Button } from "@/components/ui/button";
 import {
 	createPreviewOverlayControl,
-	isPreviewOverlayVisible,
 	mergePreviewOverlaySources,
 } from "@/preview/overlays";
 import { usePreviewStore } from "@/preview/preview-store";
 import { getGuidePreviewOverlaySource } from "@/guides";
-import {
-	bookmarkNotesPreviewOverlay,
-	getBookmarkPreviewOverlaySource,
-	getBookmarksActiveAtTime,
-} from "@/timeline/bookmarks/index";
-import type { Bookmark } from "@/timeline";
-import type { MediaTime } from "@/wasm";
 
 export default function Editor() {
 	const params = useParams();
@@ -226,63 +215,12 @@ function EditorLayout() {
 	);
 }
 
-/**
- * A playhead time for the bookmark-notes overlay that only changes when the
- * set of bookmarks under the playhead changes. Subscribing to the raw current
- * time re-rendered the whole preview subtree (canvas host, toolbar, transform
- * handles, menus) on every seek, and still missed playback, which advances
- * time without a store notification.
- */
-function useBookmarkOverlayTime({
-	bookmarks,
-}: {
-	bookmarks: Bookmark[] | undefined;
-}): MediaTime {
-	const editor = useEditor();
-	const snapshotRef = useRef<{ key: string; time: MediaTime } | null>(null);
-
-	const subscribe = useCallback(
-		(onChange: () => void) => {
-			const unsubscribeUpdate = editor.playback.onUpdate(onChange);
-			const unsubscribeSeek = editor.playback.onSeek(onChange);
-			return () => {
-				unsubscribeUpdate();
-				unsubscribeSeek();
-			};
-		},
-		[editor],
-	);
-
-	const getSnapshot = useCallback((): MediaTime => {
-		const now = editor.playback.getCurrentTime();
-		const key = getBookmarksActiveAtTime({ bookmarks: bookmarks ?? [], time: now })
-			.map((bookmark) => bookmark.time)
-			.join(",");
-		if (snapshotRef.current?.key !== key) {
-			snapshotRef.current = { key, time: now };
-		}
-		return snapshotRef.current.time;
-	}, [editor, bookmarks]);
-
-	return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
-
 function PreviewWithOverlays() {
-	const activeScene = useEditor((editor) =>
-		editor.scenes.getActiveSceneOrNull(),
-	);
-	const currentTime = useBookmarkOverlayTime({
-		bookmarks: activeScene?.bookmarks,
-	});
 	const activeGuide = usePreviewStore((state) => state.activeGuide);
 	const overlays = usePreviewStore((state) => state.overlays);
 	const setOverlayVisibility = usePreviewStore(
 		(state) => state.setOverlayVisibility,
 	);
-	const showBookmarkNotes = isPreviewOverlayVisible({
-		overlay: bookmarkNotesPreviewOverlay,
-		overlays,
-	});
 
 	const overlaySource = useMemo(
 		() =>
@@ -291,19 +229,9 @@ function PreviewWithOverlays() {
 					getGuidePreviewOverlaySource({
 						guideId: activeGuide,
 					}),
-					activeScene
-						? getBookmarkPreviewOverlaySource({
-								bookmarks: activeScene.bookmarks,
-								time: currentTime,
-								isVisible: showBookmarkNotes,
-							})
-						: {
-								definitions: [bookmarkNotesPreviewOverlay],
-								instances: [],
-							},
 				],
 			}),
-		[activeGuide, activeScene, currentTime, showBookmarkNotes],
+		[activeGuide],
 	);
 
 	const overlayControls = useMemo(

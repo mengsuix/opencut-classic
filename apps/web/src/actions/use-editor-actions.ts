@@ -465,14 +465,6 @@ export function useEditorActions() {
 	);
 
 	useActionHandler(
-		"toggle-bookmark",
-		() => {
-			editor.scenes.toggleBookmark({ time: editor.playback.getCurrentTime() });
-		},
-		undefined,
-	);
-
-	useActionHandler(
 		"copy-selected",
 		() => {
 			editor.clipboard.copy();

@@ -13,9 +13,6 @@ mock.module("@/timeline/snapping", () => ({
 		snappedTime: targetTime,
 	}),
 }));
-mock.module("@/timeline/bookmarks/index", () => ({
-	getBookmarkSnapPoints: () => [],
-}));
 mock.module("@/timeline/element-snap-source", () => ({
 	getElementEdgeSnapPoints: () => [],
 }));
@@ -83,7 +80,6 @@ function buildController() {
 		getSceneTracks: () => {
 			throw new Error("Snap sources are mocked");
 		},
-		getSceneBookmarks: () => [],
 		seek: (time) => {
 			seeks.push(time);
 			order.push(`seek:${time}`);

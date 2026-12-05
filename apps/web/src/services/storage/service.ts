@@ -21,35 +21,8 @@ import {
 	migrations,
 	runStorageMigrations,
 } from "@/services/storage/migrations";
-import type { Bookmark, SceneTracks, TScene } from "@/timeline";
+import type { SceneTracks, TScene } from "@/timeline";
 import { roundMediaTime } from "@/wasm";
-
-function normalizeBookmarks({ raw }: { raw: unknown }): Bookmark[] {
-	if (!Array.isArray(raw)) return [];
-	return raw
-		.map((item): Bookmark | null => {
-			if (typeof item === "number") {
-				return { time: roundMediaTime({ time: item }) };
-			}
-			const obj = item as Record<string, unknown>;
-			if (
-				typeof obj !== "object" ||
-				obj === null ||
-				typeof obj.time !== "number"
-			) {
-				return null;
-			}
-			return {
-				time: roundMediaTime({ time: obj.time }),
-				...(typeof obj.note === "string" && { note: obj.note }),
-				...(typeof obj.color === "string" && { color: obj.color }),
-				...(typeof obj.duration === "number" && {
-					duration: roundMediaTime({ time: obj.duration }),
-				}),
-			};
-		})
-		.filter((b): b is Bookmark => b !== null);
-}
 
 class StorageService {
 	private projectsAdapter: IndexedDBAdapter<SerializedProject>;
@@ -140,7 +113,6 @@ class StorageService {
 			name: scene.name,
 			isMain: scene.isMain,
 			tracks: this.stripAudioBuffers({ tracks: scene.tracks }),
-			bookmarks: scene.bookmarks,
 			createdAt: scene.createdAt.toISOString(),
 			updatedAt: scene.updatedAt.toISOString(),
 		}));
@@ -197,7 +169,6 @@ class StorageService {
 				name: scene.name,
 				isMain: scene.isMain,
 				tracks: scene.tracks,
-				bookmarks: normalizeBookmarks({ raw: scene.bookmarks }),
 				createdAt: new Date(scene.createdAt),
 				updatedAt: new Date(scene.updatedAt),
 			})) ?? [];

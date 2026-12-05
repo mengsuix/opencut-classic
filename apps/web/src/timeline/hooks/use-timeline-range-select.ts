@@ -14,13 +14,14 @@ interface DragSession {
 }
 
 /**
- * Drag anywhere on the timeline (ruler, bookmarks row or tracks) in
- * range-marking mode selects a time-range mark for the agent to reference.
- * Started from the timeline toolbar button (same interaction as the preview's
- * canvas region marking). The drag listens on window after mousedown; the mode
- * exits once the drag is released, so marking another range requires pressing
- * the toolbar button again. The draft band lives in the store so it renders
- * consistently on the ruler regardless of where the drag started.
+ * Drag anywhere on the timeline (ruler or tracks) in range-marking mode
+ * selects a time-range mark for the agent to reference; a click without a drag
+ * marks a single moment instead. Started from the timeline toolbar button
+ * (same interaction as the preview's canvas region marking). The drag listens
+ * on window after mousedown; the mode exits once the drag is released, so
+ * marking another range requires pressing the toolbar button again. The draft
+ * band lives in the store so it renders consistently on the ruler regardless
+ * of where the drag started.
  */
 export function useTimelineRangeSelect({
 	getRulerEl,
@@ -118,6 +119,11 @@ export function useTimelineRangeSelect({
 			if ((range.endTime - range.startTime) * pixelsPerSecond >= MIN_RANGE_PX) {
 				addReference({
 					reference: { kind: "time-range", name: "时间范围", ...range },
+				});
+			} else {
+				// A click without a drag marks a single moment instead of a range.
+				addReference({
+					reference: { kind: "time-point", name: "时间点", time: current },
 				});
 			}
 			setRangeMarking(false);

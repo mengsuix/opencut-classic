@@ -2731,53 +2731,6 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 		},
 	},
 
-	"scenes.toggle_bookmark": {
-		description: "Toggle a scene bookmark at a time (seconds).",
-		args: { time: "seconds" },
-		run: async ({ editor, args }) => {
-			await editor.scenes.toggleBookmark({
-				time: toTicks(requireNumber(args.time, "time")),
-			});
-			return { toggled: true };
-		},
-	},
-
-	"scenes.update_bookmark": {
-		description:
-			"Update a bookmark's note, color or duration (seconds) at a given time (seconds).",
-		args: {
-			time: "seconds",
-			updates: "{ note?: string, color?: string, duration?: seconds }",
-		},
-		run: async ({ editor, args }) => {
-			const updates = args.updates as Record<string, unknown> | undefined;
-			if (!updates || typeof updates !== "object") {
-				throw new Error("Missing or invalid argument: updates");
-			}
-			const converted = { ...updates };
-			if (typeof converted.duration === "number") {
-				converted.duration = toTicks(converted.duration);
-			}
-			await editor.scenes.updateBookmark({
-				time: toTicks(requireNumber(args.time, "time")),
-				updates: converted as never,
-			});
-			return { updated: true };
-		},
-	},
-
-	"scenes.move_bookmark": {
-		description: "Move a bookmark from one time to another (seconds).",
-		args: { fromTime: "seconds", toTime: "seconds" },
-		run: async ({ editor, args }) => {
-			await editor.scenes.moveBookmark({
-				fromTime: toTicks(requireNumber(args.fromTime, "fromTime")),
-				toTime: toTicks(requireNumber(args.toTime, "toTime")),
-			});
-			return { moved: true };
-		},
-	},
-
 	"subtitles.plan": {
 		description:
 			"Read-only: plan single-line typewriter subtitles that replace each other at the same position. Measure with the editor font, split at punctuation/word boundaries before grapheme boundaries, and preserve all original text. charsPerSecond counts characters including punctuation/spaces; holdDuration is the minimum fully visible time per page. Return ready pages (content/startTime/duration/params) for timeline.add_text or timeline.update_elements; merge your chosen color/position into params and disable unrelated animations. On width/time conflict return no pages; do not shrink fonts, speed up typing or extend the video without approval. Does not insert subtitles, generate speech or change ordinary text titles.",
@@ -3057,7 +3010,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"marks.get": {
 		description:
-			"Get the user's visual marks for pointing at regions: canvasRects = rects the user drew on the preview (each with a label id like \"C1\", \"C2\", … shown on the rect, plus canvas fractions 0~1, top-left origin — the same coordinate system as masks.set_canvas_rect, usable directly as its rect; includes the playhead time in seconds it was drawn at), timeRanges = time ranges the user marked on the timeline (each with a label id like \"T1\", \"T2\", … shown on the band; seconds). The user can mark several of each and points at one by its label (e.g. \"C1\"); both are empty arrays when nothing is marked. These are unsent draft references, not the snapshots in sent messages. Sent references need no cleanup; marks.clear requires explicit consumed refIds.",
+			"Get the user's visual marks for pointing at regions: canvasRects = rects the user drew on the preview (each with a label id like \"C1\", \"C2\", … shown on the rect, plus canvas fractions 0~1, top-left origin — the same coordinate system as masks.set_canvas_rect, usable directly as its rect; includes the playhead time in seconds it was drawn at), timeRanges = time ranges the user marked on the timeline (each with a label id like \"T1\", \"T2\", … shown on the band; seconds), timePoints = single moments the user marked on the timeline without dragging (each with a label id like \"P1\", \"P2\", … shown next to the hairline; seconds). The user can mark several of each and points at one by its label (e.g. \"C1\"); all are empty arrays when nothing is marked. These are unsent draft references, not the snapshots in sent messages. Sent references need no cleanup; marks.clear requires explicit consumed refIds.",
 		run: () => {
 			const { references } = useAiChatStore.getState();
 			const canvasRects = references.flatMap((reference) =>
@@ -3081,7 +3034,12 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 						}]
 					: [],
 			);
-			return { canvasRects, timeRanges };
+			const timePoints = references.flatMap((reference) =>
+				reference.kind === "time-point"
+					? [{ id: reference.refId, time: reference.time }]
+					: [],
+			);
+			return { canvasRects, timeRanges, timePoints };
 		},
 	},
 
@@ -3089,14 +3047,14 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 		description:
 			"Clear only explicitly named draft marks. Sent references are already removed from the draft; do not clear marks added for the next message. Unknown or already removed IDs are ignored.",
 		args: {
-			refIds: "Required string[] of consumed C/T reference IDs; never clears unnamed marks",
-			target: "'canvasRects' | 'timeRanges' | 'all' (default 'all'); filters refIds",
+			refIds: "Required string[] of consumed C/T/P reference IDs; never clears unnamed marks",
+			target: "'canvasRects' | 'timeRanges' | 'timePoints' | 'all' (default 'all'); filters refIds",
 		},
 		run: ({ args }) => {
 			const target = args.target === undefined ? "all" : args.target;
-			if (typeof target !== "string" || !["all", "canvasRects", "timeRanges"].includes(target)) {
+			if (typeof target !== "string" || !["all", "canvasRects", "timeRanges", "timePoints"].includes(target)) {
 				throw new Error(
-					`Invalid target: ${target}. Use 'canvasRects', 'timeRanges' or 'all'.`,
+					`Invalid target: ${target}. Use 'canvasRects', 'timeRanges', 'timePoints' or 'all'.`,
 				);
 			}
 			if (
@@ -3107,13 +3065,20 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			}
 			const refIds = new Set(args.refIds);
 			const store = useAiChatStore.getState();
-			const kind = target === "canvasRects" ? "canvas" : "time-range";
+			const kind =
+				target === "canvasRects"
+					? "canvas"
+					: target === "timeRanges"
+						? "time-range"
+						: "time-point";
 			const clearedRefIds: string[] = [];
 			for (const reference of store.references) {
 				if (
 					refIds.has(reference.refId) &&
 					((target === "all" &&
-						(reference.kind === "canvas" || reference.kind === "time-range")) ||
+						(reference.kind === "canvas" ||
+							reference.kind === "time-range" ||
+							reference.kind === "time-point")) ||
 						reference.kind === kind)
 				) {
 					store.removeReference({ refId: reference.refId });

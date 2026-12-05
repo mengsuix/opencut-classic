@@ -1,5 +1,5 @@
 import type { EditorCore } from "@/core";
-import type { Bookmark, SceneTracks, TScene } from "@/timeline";
+import type { SceneTracks, TScene } from "@/timeline";
 import { storageService } from "@/services/storage/service";
 import {
 	getMainScene,
@@ -8,20 +8,10 @@ import {
 	findCurrentScene,
 } from "@/timeline/scenes";
 import {
-	getBookmarkAtTime,
-	getFrameTime,
-	isBookmarkAtTime,
-} from "@/timeline/bookmarks/index";
-import {
 	CreateSceneCommand,
 	DeleteSceneCommand,
-	MoveBookmarkCommand,
-	RemoveBookmarkCommand,
 	RenameSceneCommand,
-	ToggleBookmarkCommand,
-	UpdateBookmarkCommand,
 } from "@/commands/scene";
-import type { MediaTime } from "@/wasm";
 
 export class ScenesManager {
 	private active: TScene | null = null;
@@ -108,69 +98,6 @@ export class ScenesManager {
 
 		this.active = targetScene;
 		this.notify();
-	}
-
-	async toggleBookmark({ time }: { time: MediaTime }): Promise<void> {
-		const command = new ToggleBookmarkCommand(time);
-		this.editor.command.execute({ command });
-	}
-
-	isBookmarked({ time }: { time: MediaTime }): boolean {
-		const activeScene = this.getActiveScene();
-		const activeProject = this.editor.project.getActive();
-
-		if (!activeScene || !this.active || !activeProject) return false;
-
-		const frameTime = getFrameTime({
-			time,
-			fps: activeProject.settings.fps,
-		});
-
-		return isBookmarkAtTime({ bookmarks: activeScene.bookmarks, frameTime });
-	}
-
-	async removeBookmark({ time }: { time: MediaTime }): Promise<void> {
-		const command = new RemoveBookmarkCommand(time);
-		this.editor.command.execute({ command });
-	}
-
-	async updateBookmark({
-		time,
-		updates,
-	}: {
-		time: MediaTime;
-		updates: Partial<Omit<Bookmark, "time">>;
-	}): Promise<void> {
-		const command = new UpdateBookmarkCommand({ time, updates });
-		this.editor.command.execute({ command });
-	}
-
-	async moveBookmark({
-		fromTime,
-		toTime,
-	}: {
-		fromTime: MediaTime;
-		toTime: MediaTime;
-	}): Promise<void> {
-		const command = new MoveBookmarkCommand({ fromTime, toTime });
-		this.editor.command.execute({ command });
-	}
-
-	getBookmarkAtTime({ time }: { time: MediaTime }) {
-		const activeScene = this.active;
-		const activeProject = this.editor.project.getActive();
-
-		if (!activeScene || !activeProject) return null;
-
-		const frameTime = getFrameTime({
-			time,
-			fps: activeProject.settings.fps,
-		});
-
-		return getBookmarkAtTime({
-			bookmarks: activeScene.bookmarks,
-			frameTime,
-		});
 	}
 
 	async loadProjectScenes({ projectId }: { projectId: string }): Promise<void> {

@@ -14,8 +14,10 @@ import {
 } from "@/components/ui/tooltip";
 import {
 	useAiChatStore,
+	parseUserMessageContent,
 	type AiChatMessage,
 	type AiChatReference,
+	type AiChatReferenceSummary,
 } from "@/editor/ai/ai-chat-store";
 import { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
@@ -24,7 +26,6 @@ import {
 	findTimelineElement,
 } from "@/editor/ai/reference-snapshot";
 import { toast } from "sonner";
-import { cn } from "@/utils/ui";
 import {
 	PlusIcon,
 	Square,
@@ -35,6 +36,7 @@ import {
 	Film,
 	Scan,
 	Timer,
+	MapPin,
 	X,
 } from "lucide-react";
 
@@ -105,20 +107,24 @@ function MessageBubble({ message }: { message: AiChatMessage }) {
 		);
 	}
 	const isUser = message.role === "user";
+	if (isUser) {
+		const { references, text } = parseUserMessageContent(message.content);
+		return (
+			<div className="flex max-w-[90%] min-w-0 flex-col gap-1.5 self-end rounded-lg bg-[hsl(200,25%,45%)] px-3 py-2 text-sm leading-relaxed break-words text-white">
+				{references.length > 0 && (
+					<div className="flex flex-col gap-1">
+						{references.map((reference) => (
+							<ReferenceCard key={reference.refId} reference={reference} />
+						))}
+					</div>
+				)}
+				{text}
+			</div>
+		);
+	}
 	return (
-		<div
-			className={cn(
-				"max-w-[90%] min-w-0 rounded-lg px-3 py-2 text-sm leading-relaxed break-words",
-				isUser
-					? "self-end bg-[hsl(200,25%,45%)] text-white"
-					: "bg-muted self-start",
-			)}
-		>
-			{isUser ? (
-				message.content
-			) : (
-				<ReactMarkdownWrapper>{message.content}</ReactMarkdownWrapper>
-			)}
+		<div className="bg-muted max-w-[90%] min-w-0 self-start rounded-lg px-3 py-2 text-sm leading-relaxed break-words">
+			<ReactMarkdownWrapper>{message.content}</ReactMarkdownWrapper>
 		</div>
 	);
 }
@@ -188,7 +194,38 @@ const REFERENCE_KIND_ICONS = {
 	element: Film,
 	canvas: Scan,
 	"time-range": Timer,
+	"time-point": MapPin,
 };
+
+/** 已发出消息里的引用卡片：标识 + 名称 + 一行关键信息 */
+function ReferenceCard({
+	reference,
+}: {
+	reference: AiChatReferenceSummary;
+}) {
+	const Icon =
+		reference.kind === "media"
+			? (REFERENCE_TYPE_ICONS[reference.type ?? ""] ?? ImageIcon)
+			: REFERENCE_KIND_ICONS[reference.kind];
+	return (
+		<div className="flex items-center gap-2 rounded-md border border-white/20 bg-white/10 px-2 py-1.5">
+			<Icon className="size-4 shrink-0 text-white/70" />
+			<div className="min-w-0 flex-1">
+				<div className="flex items-center gap-1 text-xs">
+					<span className="shrink-0 font-medium text-white/70">
+						[{reference.refId}]
+					</span>
+					<span className="truncate font-medium">{reference.name}</span>
+				</div>
+				{(reference.type || reference.detail) && (
+					<p className="truncate text-[11px] text-white/70">
+						{[reference.type, reference.detail].filter(Boolean).join(" · ")}
+					</p>
+				)}
+			</div>
+		</div>
+	);
+}
 
 function ReferenceChips() {
 	const editor = useEditor();

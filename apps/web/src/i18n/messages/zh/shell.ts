@@ -66,7 +66,6 @@ export const shell = {
 	"shell.actionFreezeFrame": "冻结帧",
 	"shell.actionToggleMutedSelected": "静音/取消静音选中元素",
 	"shell.actionToggleVisibilitySelected": "显示/隐藏选中元素",
-	"shell.actionToggleBookmark": "在播放头处切换书签",
 	"shell.actionUndo": "撤销",
 	"shell.actionRedo": "重做",
 	"shell.actionRemoveMediaAsset": "移除媒体素材",

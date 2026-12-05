@@ -11,7 +11,6 @@ import {
 	getTimelineSnapThresholdInTicks,
 	resolveTimelineSnap,
 } from "@/timeline/snapping";
-import { getBookmarkSnapPoints } from "@/timeline/bookmarks/index";
 import { getElementEdgeSnapPoints } from "@/timeline/element-snap-source";
 import { getAnimationKeyframeSnapPointsForTimeline } from "@/timeline/animation-snap-points";
 import {
@@ -20,7 +19,7 @@ import {
 	timelineTimeToSnappedPixels,
 } from "@/timeline";
 import { BASE_TIMELINE_PIXELS_PER_SECOND } from "@/timeline/scale";
-import type { Bookmark, SceneTracks } from "@/timeline";
+import type { SceneTracks } from "@/timeline";
 import type { SnapPoint } from "@/timeline/snapping";
 
 // --- Session ---
@@ -33,7 +32,7 @@ interface ScrubSession {
 	currentTime: MediaTime | null;
 	/**
 	 * Snap points captured once at gesture start. Rebuilding them per mousemove
-	 * walks every element edge, bookmark and keyframe in the scene, which turns
+	 * walks every element edge and keyframe in the scene, which turns
 	 * scrubbing into an O(elements) cost per frame. The timeline cannot change
 	 * mid-scrub, so a single snapshot is equivalent.
 	 */
@@ -55,7 +54,6 @@ export interface PlayheadConfig {
 	getTracksScrollEl: () => HTMLDivElement | null;
 	getPlayheadEl: () => HTMLDivElement | null;
 	getSceneTracks: () => SceneTracks;
-	getSceneBookmarks: () => Bookmark[];
 	seek: (time: MediaTime) => void;
 	setScrubbing: (isScrubbing: boolean) => void;
 	setTimelineViewState: (viewState: {
@@ -272,10 +270,6 @@ export class PlayheadController {
 		return buildTimelineSnapPoints({
 			sources: [
 				() => getElementEdgeSnapPoints({ tracks: this.config.getSceneTracks() }),
-				() =>
-					getBookmarkSnapPoints({
-						bookmarks: this.config.getSceneBookmarks(),
-					}),
 				() =>
 					getAnimationKeyframeSnapPointsForTimeline({
 						tracks: this.config.getSceneTracks(),

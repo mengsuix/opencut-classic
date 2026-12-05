@@ -43,7 +43,6 @@ export function buildDefaultScene({
 			},
 			audio: [],
 		},
-		bookmarks: [],
 		createdAt: new Date(),
 		updatedAt: new Date(),
 	};

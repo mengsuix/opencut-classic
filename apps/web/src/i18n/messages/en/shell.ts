@@ -70,7 +70,6 @@ export const shell = {
 	"shell.actionFreezeFrame": "Freeze frame",
 	"shell.actionToggleMutedSelected": "Mute/unmute selected elements",
 	"shell.actionToggleVisibilitySelected": "Show/hide selected elements",
-	"shell.actionToggleBookmark": "Toggle bookmark at playhead",
 	"shell.actionUndo": "Undo",
 	"shell.actionRedo": "Redo",
 	"shell.actionRemoveMediaAsset": "Remove media asset",

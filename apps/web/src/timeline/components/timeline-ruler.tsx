@@ -46,9 +46,29 @@ export const TimelineRuler = memo(function TimelineRuler({
 	const durationSeconds = mediaTimeToSeconds({ time: durationTicks });
 	const pixelsPerSecond = BASE_TIMELINE_PIXELS_PER_SECOND * zoomLevel;
 	const references = useAiChatStore((s) => s.references);
-	const timeRanges = references.filter(
-		(reference) => reference.kind === "time-range",
-	);
+	// Point marks render through the same band path as ranges: a zero-width
+	// band is just the two borders, i.e. a hairline at that moment.
+	const marks = references.flatMap((reference) => {
+		if (reference.kind === "time-range") {
+			return [
+				{
+					refId: reference.refId,
+					startTime: reference.startTime,
+					endTime: reference.endTime,
+				},
+			];
+		}
+		if (reference.kind === "time-point") {
+			return [
+				{
+					refId: reference.refId,
+					startTime: reference.time,
+					endTime: reference.time,
+				},
+			];
+		}
+		return [];
+	});
 	const draftTimeRange = useUserMarksStore((s) => s.draftTimeRange);
 	const removeReference = useAiChatStore((s) => s.removeReference);
 	const isRangeMarking = useUserMarksStore((s) => s.isRangeMarking);
@@ -143,15 +163,20 @@ export const TimelineRuler = memo(function TimelineRuler({
 				}}
 				onMouseDown={handleRulerMouseDown}
 			>
-				{timeRanges.map((range) => {
-					const width = (range.endTime - range.startTime) * pixelsPerSecond;
+				{marks.map((mark) => {
+					const width = (mark.endTime - mark.startTime) * pixelsPerSecond;
+					const isPoint = mark.startTime === mark.endTime;
 					return (
 						<div
-							key={range.refId}
+							key={mark.refId}
 							className="bg-primary/25 pointer-events-none absolute inset-y-0 border-x border-primary/60"
-							title={`${range.startTime.toFixed(2)}s – ${range.endTime.toFixed(2)}s`}
+							title={
+								isPoint
+									? `${mark.startTime.toFixed(2)}s`
+									: `${mark.startTime.toFixed(2)}s – ${mark.endTime.toFixed(2)}s`
+							}
 							style={{
-								left: `${range.startTime * pixelsPerSecond}px`,
+								left: `${mark.startTime * pixelsPerSecond}px`,
 								width: `${width}px`,
 							}}
 						>
@@ -174,7 +199,7 @@ export const TimelineRuler = memo(function TimelineRuler({
 									zIndex: TIMELINE_LAYERS.playhead + 1,
 								}}
 								onMouseDown={(event) => event.stopPropagation()}
-								onClick={() => removeReference({ refId: range.refId })}
+								onClick={() => removeReference({ refId: mark.refId })}
 							>
 								<HugeiconsIcon icon={Cancel01Icon} className="size-2.5" />
 							</button>
@@ -186,7 +211,7 @@ export const TimelineRuler = memo(function TimelineRuler({
 									width >= 36 ? "left-0.5" : "-left-4",
 								)}
 							>
-								{range.refId}
+								{mark.refId}
 							</span>
 						</div>
 					);

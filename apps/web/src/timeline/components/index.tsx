@@ -96,10 +96,6 @@ import { useTimelineSeek } from "@/timeline/hooks/use-timeline-seek";
 import { useTimelineDragDrop } from "@/timeline/hooks/use-timeline-drag-drop";
 import { TimelineRuler } from "./timeline-ruler";
 import { TimeRangeOverlay } from "./time-range-overlay";
-import {
-	TimelineBookmarksRow,
-	useBookmarkDrag,
-} from "@/timeline/bookmarks/index";
 import { useEdgeAutoScroll } from "@/timeline/hooks/use-edge-auto-scroll";
 import { useInitialScrollBottom } from "@/timeline/hooks/use-initial-scroll-bottom";
 import { useTimelineResize } from "@/timeline/hooks/use-timeline-resize";
@@ -547,17 +543,6 @@ export function Timeline() {
 			: null;
 
 	const {
-		dragState: bookmarkDragState,
-		handleBookmarkMouseDown,
-		lastMouseXRef: bookmarkLastMouseXRef,
-	} = useBookmarkDrag({
-		zoomLevel,
-		scrollRef: tracksScrollRef,
-		snappingEnabled,
-		onSnapPointChange: handleSnapPointChange,
-	});
-
-	const {
 		handlePlayheadMouseDown,
 		handleRulerMouseDown: handlePlayheadRulerMouseDown,
 		getLastMouseClientX: getPlayheadLastMouseClientX,
@@ -649,14 +634,6 @@ export function Timeline() {
 	}, [dynamicTimelineWidth]);
 
 	useEdgeAutoScroll({
-		isActive: bookmarkDragState.isDragging,
-		getMouseClientX: () => bookmarkLastMouseXRef.current,
-		rulerScrollRef,
-		tracksScrollRef,
-		contentWidth: dynamicTimelineWidth,
-	});
-
-	useEdgeAutoScroll({
 		isActive: isElementDragging,
 		getMouseClientX: () =>
 			dragView.kind === "dragging" ? dragView.currentMouseX : 0,
@@ -676,7 +653,7 @@ export function Timeline() {
 	const showSnapIndicator =
 		snappingEnabled &&
 		currentSnapPoint !== null &&
-		(isElementDragging || bookmarkDragState.isDragging || isResizing);
+		(isElementDragging || isResizing);
 
 	const {
 		handleTracksMouseDown,
@@ -801,15 +778,6 @@ export function Timeline() {
 								zoomLevel={zoomLevel}
 								dynamicTimelineWidth={dynamicTimelineWidth}
 								rulerRef={rulerRef}
-								handleTimelineContentClick={handleRulerClick}
-								handleRulerTrackingMouseDown={handleRulerMouseDown}
-								handleRulerMouseDown={handlePlayheadRulerMouseDown}
-							/>
-							<TimelineBookmarksRow
-								zoomLevel={zoomLevel}
-								dynamicTimelineWidth={dynamicTimelineWidth}
-								dragState={bookmarkDragState}
-								onBookmarkMouseDown={handleBookmarkMouseDown}
 								handleTimelineContentClick={handleRulerClick}
 								handleRulerTrackingMouseDown={handleRulerMouseDown}
 								handleRulerMouseDown={handlePlayheadRulerMouseDown}
