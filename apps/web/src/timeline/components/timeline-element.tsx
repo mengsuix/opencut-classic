@@ -38,6 +38,7 @@ import type {
 	TimelineElement as TimelineElementType,
 	TimelineTrack,
 	ElementDragView,
+	ElementType,
 	VideoElement,
 	ImageElement,
 	AudioElement,
@@ -60,12 +61,10 @@ import {
 	invokeAction,
 } from "@/actions";
 import { useElementSelection } from "@/timeline/hooks/element/use-element-selection";
-import { resolveStickerId } from "@/stickers";
-import { buildGraphicPreviewUrl } from "@/graphics";
+import { graphicsRegistry, registerDefaultGraphics } from "@/graphics";
 import { useWindowedFilmstrip } from "@/media/use-windowed-filmstrip";
 import { useElementVisibleWindow } from "@/timeline/hooks/use-element-visible-window";
 import { getSourceTimeAtClipTime } from "@/retime";
-import Image from "next/image";
 import {
 	ScissorIcon,
 	Delete02Icon,
@@ -79,8 +78,16 @@ import {
 	LockIcon,
 	KeyframeIcon,
 	MagicWand05Icon,
+	HtmlFiveIcon,
+	CodeIcon,
+	TextIcon,
+	Video01Icon,
+	Image01Icon,
+	MusicNote01Icon,
+	SmileIcon,
+	ShapesIcon,
 } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
+import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { uppercase } from "@/utils/string";
 import { memo, useMemo, type ComponentProps, type ReactNode } from "react";
 import type { SelectedKeyframeRef, ElementKeyframe } from "@/animation/types";
@@ -969,18 +976,47 @@ interface ElementContentProps {
 	elementLeftPx: number;
 }
 
-function TextElementContent({
-	element,
+const ELEMENT_TYPE_ICONS: Record<ElementType, IconSvgElement> = {
+	video: Video01Icon,
+	image: Image01Icon,
+	audio: MusicNote01Icon,
+	text: TextIcon,
+	sticker: SmileIcon,
+	graphic: ShapesIcon,
+	effect: MagicWand05Icon,
+	html: HtmlFiveIcon,
+	code: CodeIcon,
+};
+
+/**
+ * Every element's leading header: type icon + name, so a clip can be matched
+ * back to the panel it came from. Media elements pass their asset name; the
+ * rest pass the name the system shows in its panel.
+ */
+function ElementHeader({
+	type,
+	name,
+	trailing,
 }: {
-	element: Extract<TimelineElementType, { type: "text" }>;
+	type: ElementType;
+	name: string;
+	trailing?: ReactNode;
 }) {
 	return (
-		<div className="flex size-full items-center justify-start pl-2">
-			<span className="truncate text-xs text-white">
-				{typeof element.params.content === "string" ? element.params.content : ""}
-			</span>
+		<div className="flex size-full items-center justify-start gap-1 pl-2">
+			<HugeiconsIcon
+				icon={ELEMENT_TYPE_ICONS[type]}
+				className="size-4 shrink-0 text-white"
+			/>
+			<span className="truncate text-xs text-white">{name}</span>
+			{trailing}
 		</div>
 	);
+}
+
+function TextElementContent() {
+	const t = useT();
+	return <ElementHeader type="text" name={t("timeline.typeText")} />;
 }
 
 function EffectElementContent({
@@ -988,6 +1024,7 @@ function EffectElementContent({
 }: {
 	element: Extract<TimelineElementType, { type: "effect" }>;
 }) {
+	const t = useT();
 	const definition = effectsRegistry.has(element.effectType)
 		? effectsRegistry.get(element.effectType)
 		: null;
@@ -996,40 +1033,31 @@ function EffectElementContent({
 		: null;
 
 	return (
-		<div className="flex size-full items-center justify-start gap-1 pl-2">
-			<HugeiconsIcon
-				icon={MagicWand05Icon}
-				className="size-4 shrink-0 text-white"
-			/>
-			<span className="truncate text-xs text-white">{element.name}</span>
-			{summary !== null && (
-				<span className="shrink-0 text-xs text-white/70">{summary}</span>
-			)}
-		</div>
+		<ElementHeader
+			type="effect"
+			name={definition?.name ?? t("timeline.typeEffect")}
+			trailing={
+				summary !== null ? (
+					<span className="shrink-0 text-xs text-white/70">{summary}</span>
+				) : null
+			}
+		/>
 	);
 }
 
-function StickerElementContent({
-	element,
-}: {
-	element: Extract<TimelineElementType, { type: "sticker" }>;
-}) {
-	return (
-		<div className="flex size-full items-center gap-2 pl-2">
-			<Image
-				src={resolveStickerId({
-					stickerId: element.stickerId,
-					options: { width: 20, height: 20 },
-				})}
-				alt={element.name}
-				className="size-4 shrink-0"
-				width={20}
-				height={20}
-				unoptimized
-			/>
-			<span className="truncate text-xs text-white">{element.name}</span>
-		</div>
-	);
+function HtmlElementContent() {
+	const t = useT();
+	return <ElementHeader type="html" name={t("timeline.typeHtml")} />;
+}
+
+function CodeElementContent() {
+	const t = useT();
+	return <ElementHeader type="code" name={t("timeline.typeCode")} />;
+}
+
+function StickerElementContent() {
+	const t = useT();
+	return <ElementHeader type="sticker" name={t("timeline.typeSticker")} />;
 }
 
 function GraphicElementContent({
@@ -1037,22 +1065,17 @@ function GraphicElementContent({
 }: {
 	element: Extract<TimelineElementType, { type: "graphic" }>;
 }) {
+	const t = useT();
+	registerDefaultGraphics();
+	const definition = graphicsRegistry.has(element.definitionId)
+		? graphicsRegistry.get(element.definitionId)
+		: null;
+
 	return (
-		<div className="flex size-full items-center gap-2 pl-2">
-			<Image
-				src={buildGraphicPreviewUrl({
-					definitionId: element.definitionId,
-					params: element.params,
-					size: 20,
-				})}
-				alt={element.name}
-				className="size-4 shrink-0"
-				width={20}
-				height={20}
-				unoptimized
-			/>
-			<span className="truncate text-xs text-white">{element.name}</span>
-		</div>
+		<ElementHeader
+			type="graphic"
+			name={definition?.name ?? t("timeline.typeGraphic")}
+		/>
 	);
 }
 
@@ -1101,7 +1124,7 @@ function AudioElementContent({
 	if (audioBuffer || audioUrl || sourceFile) {
 		return (
 			<div className="group/audio relative size-full">
-				<MediaElementHeader name={mediaLabel} hasFade={false} />
+				<MediaElementHeader type="audio" name={mediaLabel} hasFade={false} />
 				<div className="absolute inset-x-0 top-5 bottom-0 overflow-hidden">
 					<AudioWaveform
 						sourceKey={sourceKey}
@@ -1125,11 +1148,7 @@ function AudioElementContent({
 
 	return (
 		<div className="group/audio relative size-full">
-			<div className="flex size-full items-center pl-2">
-				<span className="text-foreground/80 truncate text-xs">
-					{element.name}
-				</span>
-			</div>
+			<ElementHeader type="audio" name={element.name} />
 			<AudioVolumeLine element={element} trackId={trackId} />
 		</div>
 	);
@@ -1202,7 +1221,8 @@ function TiledMediaContent({
 				/>
 			)}
 			<MediaElementHeader
-				name={mediaAsset?.name}
+				type={element.type}
+				name={mediaAsset?.name ?? element.name}
 				leading={
 					hasElementEffects({ element }) ? (
 						<EffectsButton element={element} track={track} />
@@ -1339,10 +1359,12 @@ function StaticMediaContent({
 }
 
 function MediaElementHeader({
+	type,
 	name,
 	leading,
 	hasFade,
 }: {
+	type: ElementType;
 	name?: string | null;
 	leading?: ReactNode;
 	hasFade?: boolean;
@@ -1354,15 +1376,19 @@ function MediaElementHeader({
 	return (
 		<div
 			className={cn(
-				"absolute top-0 left-0 flex h-5 w-full bg-linear-to-b pt-1",
+				"absolute top-0 left-0 flex h-5 w-full items-center gap-1 bg-linear-to-b pl-2",
 				hasFade && "from-black/30 to-transparent",
 			)}
 		>
-			{leading && <div className="pl-1">{leading}</div>}
+			{leading}
 			{name && (
-				<span className="truncate px-1.5 text-[0.6rem] leading-tight text-white/75">
-					{name}
-				</span>
+				<>
+					<HugeiconsIcon
+						icon={ELEMENT_TYPE_ICONS[type]}
+						className="size-4 shrink-0 text-white"
+					/>
+					<span className="truncate text-xs text-white">{name}</span>
+				</>
 			)}
 		</div>
 	);
@@ -1376,13 +1402,17 @@ function ElementContent({
 }: ElementContentProps) {
 	switch (element.type) {
 		case "text":
-			return <TextElementContent element={element} />;
+			return <TextElementContent />;
 		case "effect":
 			return <EffectElementContent element={element} />;
 		case "sticker":
-			return <StickerElementContent element={element} />;
+			return <StickerElementContent />;
 		case "graphic":
 			return <GraphicElementContent element={element} />;
+		case "html":
+			return <HtmlElementContent />;
+		case "code":
+			return <CodeElementContent />;
 		case "audio":
 			return (
 				<AudioElementContent

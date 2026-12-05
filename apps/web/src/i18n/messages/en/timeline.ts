@@ -13,8 +13,8 @@ export const timeline = {
 	"timeline.dragToAdjustVolume": "Drag to adjust clip volume",
 	"timeline.splitElement": "Split element",
 	"timeline.nothingToSplit": "Nothing to split at the playhead",
-	"timeline.splitLeft": "Split left",
-	"timeline.splitRight": "Split right",
+	"timeline.splitLeft": "Split left (keep the right side)",
+	"timeline.splitRight": "Split right (keep the left side)",
 	"timeline.split": "Split",
 	"timeline.duplicateElement": "Duplicate element",
 	"timeline.duplicate": "Duplicate",
@@ -54,6 +54,10 @@ export const timeline = {
 	"timeline.revealMedia": "Reveal media",
 	"timeline.extractAudio": "Extract audio",
 	"timeline.recoverAudio": "Recover audio",
+	"timeline.errSourceAudioSelectVideo":
+		"Select a video clip to extract audio.",
+	"timeline.errSourceAudioNoTrack":
+		"This media has no audio track to extract.",
 	"timeline.linkCaptionStyle": "Link caption style",
 	"timeline.unlinkCaptionStyle": "Unlink caption style",
 	"timeline.autoSnapping": "Auto snapping",

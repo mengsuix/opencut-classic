@@ -46,12 +46,12 @@ import {
 	SearchAddIcon,
 	SearchMinusIcon,
 	Copy01Icon,
-	AlignLeftIcon,
-	AlignRightIcon,
-	Link02Icon,
+	AudioWave01Icon,
+	AudioWave02Icon,
 	Layers01Icon,
 	Chart03Icon,
-	Unlink02Icon,
+	PanelLeftIcon,
+	PanelRightIcon,
 	Undo02Icon,
 	Redo02Icon,
 	Clock01Icon,
@@ -165,6 +165,13 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 					element: selectedElement.element,
 				})
 			: t("timeline.extractAudio");
+	// Disabled buttons explain why instead of repeating the action name, so a
+	// greyed-out button never looks broken.
+	const sourceAudioTooltip = canToggleSelectedSourceAudio
+		? sourceAudioLabel
+		: selectedElement?.element.type === "video"
+			? t("timeline.errSourceAudioNoTrack")
+			: t("timeline.errSourceAudioSelectVideo");
 	const isSelectedSourceAudioSeparated =
 		selectedElement?.element.type === "video" &&
 		isSourceAudioSeparated({
@@ -232,21 +239,21 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 				<div className="bg-border mx-1 h-6 w-px" />
 
 				<ToolbarButton
-						icon={<HugeiconsIcon icon={ScissorIcon} />}
+					icon={<HugeiconsIcon icon={ScissorIcon} />}
 					tooltip={t("timeline.splitElement")}
 					disabled={!hasSelectedElements}
 					onClick={({ event }) => handleAction({ action: "split", event })}
 				/>
 
 				<ToolbarButton
-					icon={<HugeiconsIcon icon={AlignLeftIcon} />}
+					icon={<HugeiconsIcon icon={PanelLeftIcon} />}
 					tooltip={t("timeline.splitLeft")}
 					disabled={!hasSelectedElements}
 					onClick={({ event }) => handleAction({ action: "split-left", event })}
 				/>
 
 				<ToolbarButton
-					icon={<HugeiconsIcon icon={AlignRightIcon} />}
+					icon={<HugeiconsIcon icon={PanelRightIcon} />}
 					tooltip={t("timeline.splitRight")}
 					disabled={!hasSelectedElements}
 					onClick={({ event }) =>
@@ -254,13 +261,19 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 					}
 				/>
 
+				<div className="bg-border mx-1 h-6 w-px" />
+
 				<ToolbarButton
 					icon={
 						<HugeiconsIcon
-							icon={isSelectedSourceAudioSeparated ? Unlink02Icon : Link02Icon}
+							icon={
+								isSelectedSourceAudioSeparated
+									? AudioWave02Icon
+									: AudioWave01Icon
+							}
 						/>
 					}
-					tooltip={sourceAudioLabel}
+					tooltip={sourceAudioTooltip}
 					disabled={!canToggleSelectedSourceAudio}
 					onClick={({ event }) =>
 						handleAction({ action: "toggle-source-audio", event })
@@ -300,6 +313,8 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 					tooltip={t("timeline.rangeMark")}
 					onClick={() => setRangeMarking(!isRangeMarking)}
 				/>
+
+				<div className="bg-border mx-1 h-6 w-px" />
 
 				<GraphEditorPopover
 					open={graphEditor.open}
@@ -346,20 +361,23 @@ const SceneSelector = memo(function SceneSelector() {
 
 	return (
 		<div>
-			<SplitButton className="border-foreground/10 border">
-				<SplitButtonLeft>
-					{currentSceneName || t("timeline.noScene")}
-				</SplitButtonLeft>
-				<SplitButtonSeparator />
-				<ScenesView>
+			<ScenesView>
+				<SplitButton className="border-foreground/10 border">
+					<SplitButtonLeft
+						aria-label={t("timeline.sceneList")}
+						onClick={() => {}}
+					>
+						{currentSceneName || t("timeline.noScene")}
+					</SplitButtonLeft>
+					<SplitButtonSeparator />
 					<SplitButtonRight
 						aria-label={t("timeline.sceneList")}
 						onClick={() => {}}
 					>
 						<HugeiconsIcon icon={Layers01Icon} className="size-4" />
 					</SplitButtonRight>
-				</ScenesView>
-			</SplitButton>
+				</SplitButton>
+			</ScenesView>
 		</div>
 	);
 });
