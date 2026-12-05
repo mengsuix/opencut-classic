@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useCallback, useState, type ReactNode } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import {
 	Aperture,
 	Code,
@@ -16,7 +16,10 @@ import {
 	type LucideIcon,
 } from "lucide-react";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
-import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
+import {
+	DraggableItem,
+	RowActionButton,
+} from "@/components/editor/panels/assets/draggable-item";
 import { MediaPreview } from "@/components/editor/panels/assets/views/assets";
 import {
 	AlertDialog,
@@ -28,7 +31,6 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
 import { effectsRegistry, EFFECT_TARGET_ELEMENT_TYPES } from "@/effects";
 import { effectPreviewService } from "@/services/renderer/effect-preview";
 import { loadHtmlSource } from "@/services/renderer/nodes/html-node";
@@ -101,32 +103,6 @@ function GeneratedFxSection() {
 				</div>
 			)}
 		</div>
-	);
-}
-
-function RowActionButton({
-	title,
-	onClick,
-	children,
-}: {
-	title: string;
-	onClick: () => void;
-	children: ReactNode;
-}) {
-	return (
-		<Button
-			size="icon"
-			variant="ghost"
-			className="size-5 opacity-0 group-hover:opacity-100"
-			title={title}
-			onClick={(e) => {
-				e.preventDefault();
-				e.stopPropagation();
-				onClick();
-			}}
-		>
-			{children}
-		</Button>
 	);
 }
 
@@ -342,6 +318,7 @@ function GeneratedMediaItem({ asset }: { asset: MediaAsset }) {
 					}),
 				}}
 				shouldShowPlusOnDrag={false}
+				onAddToTimeline={addToTimeline}
 				variant="row"
 				actions={
 					<>
@@ -474,6 +451,7 @@ function EffectItem({ effect }: { effect: EffectDefinition }) {
 				targetElementTypes: EFFECT_TARGET_ELEMENT_TYPES,
 			}}
 			variant="row"
+			onAddToTimeline={handleAddToTimeline}
 			actions={
 				<RowActionButton
 					title={t("assets.addToTimelineOrDrag")}

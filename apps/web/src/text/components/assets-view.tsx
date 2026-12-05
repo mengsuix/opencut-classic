@@ -1,4 +1,8 @@
-import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
+import { Plus } from "lucide-react";
+import {
+	DraggableItem,
+	RowActionButton,
+} from "@/components/editor/panels/assets/draggable-item";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
@@ -7,6 +11,8 @@ import { buildTextElement } from "@/timeline/element-utils";
 import type { ParamValues } from "@/params";
 import { TEXT_PRESETS, type TextPreset } from "@/text/presets";
 import type { MediaTime } from "@/wasm";
+
+const SAMPLE_TEXT = "Aa";
 
 function buildPresetPreviewStyle({
 	preset,
@@ -28,6 +34,19 @@ function buildPresetPreviewStyle({
 		style.padding = "2px 6px";
 	}
 	return style;
+}
+
+function TextSample({ preset }: { preset?: TextPreset }) {
+	return (
+		<div className="bg-accent flex size-full items-center justify-center rounded">
+			<span
+				className="text-xs select-none"
+				style={preset ? buildPresetPreviewStyle({ preset }) : undefined}
+			>
+				{SAMPLE_TEXT}
+			</span>
+		</div>
+	);
 }
 
 export function TextView() {
@@ -60,40 +79,38 @@ export function TextView() {
 
 	return (
 		<PanelView title={t("assets.textPanelTitle")}>
-			<div className="grid grid-cols-2 gap-2">
+			<div className="flex flex-col gap-1">
 				<DraggableItem
 					name={t("assets.defaultText")}
-					preview={
-						<div className="bg-accent flex size-full items-center justify-center rounded">
-							<span className="text-xs select-none">{t("assets.defaultText")}</span>
-						</div>
-					}
+					preview={<TextSample />}
 					dragData={{
 						id: "temp-text-id",
 						type: DEFAULTS.text.element.type,
 						name: DEFAULTS.text.element.name,
 						content: t("assets.defaultText"),
 					}}
-					aspectRatio={1}
+					variant="row"
 					onAddToTimeline={({ currentTime }) =>
 						handleAddToTimeline({ currentTime })
 					}
-					shouldShowLabel={false}
+					actions={
+						<RowActionButton
+							title={t("assets.addToTimelineOrDrag")}
+							onClick={() =>
+								handleAddToTimeline({
+									currentTime: editor.playback.getCurrentTime(),
+								})
+							}
+						>
+							<Plus />
+						</RowActionButton>
+					}
 				/>
 				{TEXT_PRESETS.map((preset) => (
 					<DraggableItem
 						key={preset.key}
 						name={preset.name}
-						preview={
-							<div className="bg-accent flex size-full items-center justify-center rounded">
-								<span
-									className="text-xs select-none"
-									style={buildPresetPreviewStyle({ preset })}
-								>
-									{preset.name}
-								</span>
-							</div>
-						}
+						preview={<TextSample preset={preset} />}
 						dragData={{
 							id: `temp-text-preset-${preset.key}`,
 							type: DEFAULTS.text.element.type,
@@ -101,11 +118,23 @@ export function TextView() {
 							content: t("assets.defaultText"),
 							params: preset.params,
 						}}
-						aspectRatio={1}
+						variant="row"
 						onAddToTimeline={({ currentTime }) =>
 							handleAddToTimeline({ currentTime, params: preset.params })
 						}
-						shouldShowLabel={false}
+						actions={
+							<RowActionButton
+								title={t("assets.addToTimelineOrDrag")}
+								onClick={() =>
+									handleAddToTimeline({
+										currentTime: editor.playback.getCurrentTime(),
+										params: preset.params,
+									})
+								}
+							>
+								<Plus />
+							</RowActionButton>
+						}
 					/>
 				))}
 			</div>

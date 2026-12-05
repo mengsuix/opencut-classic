@@ -249,6 +249,32 @@ export function DraggableItem({
 	);
 }
 
+export function RowActionButton({
+	title,
+	onClick,
+	children,
+}: {
+	title: string;
+	onClick: () => void;
+	children: ReactNode;
+}) {
+	return (
+		<Button
+			size="icon"
+			variant="ghost"
+			className="size-5 opacity-0 group-hover:opacity-100"
+			title={title}
+			onClick={(e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				onClick();
+			}}
+		>
+			{children}
+		</Button>
+	);
+}
+
 function PlusButton({
 	className,
 	onClick,

@@ -60,12 +60,12 @@ export function TransitionsView() {
 
 	return (
 		<PanelView title={t("assets.tabTransitions")}>
-			<p className="text-muted-foreground mb-3 text-sm">
+			<p className="text-muted-foreground mb-2.5 text-xs leading-relaxed">
 				{t("assets.transitionSelectHint")}
 			</p>
 			<div
-				className="grid gap-2"
-				style={{ gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))" }}
+				className="grid gap-1.5"
+				style={{ gridTemplateColumns: "repeat(auto-fill, minmax(72px, 1fr))" }}
 			>
 				{TRANSITION_KEYS.map((type) => (
 					<TransitionCard
@@ -101,20 +101,22 @@ function TransitionCard({
 			onClick={onClick}
 			disabled={disabled}
 			className={cn(
-				"hover:bg-accent flex flex-col items-center gap-1.5 rounded-md border p-2 transition-colors",
+				"hover:bg-accent flex flex-col items-center gap-1 rounded-md border p-1.5 transition-colors",
 				isActive ? "border-primary" : "border-transparent",
 				disabled && "pointer-events-none opacity-50",
 			)}
 		>
 			<TransitionPreview type={type} />
-			<span className="text-xs">{label}</span>
+			<span className="text-muted-foreground text-[0.7rem] leading-none">
+				{label}
+			</span>
 		</button>
 	);
 }
 
 function TransitionPreview({ type }: { type: TransitionType }) {
 	return (
-		<div className="bg-muted relative h-10 w-full overflow-hidden rounded-sm">
+		<div className="bg-muted relative h-7 w-full overflow-hidden rounded-sm">
 			<div className="absolute inset-y-0 left-0 w-1/2 bg-sky-600" />
 			<div
 				className={cn(
