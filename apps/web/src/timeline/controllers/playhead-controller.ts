@@ -48,6 +48,8 @@ export interface PlayheadConfig {
 	duration: MediaTime;
 	getActiveProjectFps: () => FrameRate | null;
 	isShiftHeld: () => boolean;
+	/** Magnet toggle. Element-edge snapping is skipped while it is off. */
+	isSnappingEnabled: () => boolean;
 	getIsPlaying: () => boolean;
 	getRulerEl: () => HTMLDivElement | null;
 	getRulerScrollEl: () => HTMLDivElement | null;
@@ -306,7 +308,11 @@ export class PlayheadController {
 		const frameTime = snapSeekMediaTime({ time: rawTime, duration, fps });
 
 		const time = (() => {
-			if (!isElementSnappingEnabled || this.config.isShiftHeld())
+			if (
+				!isElementSnappingEnabled ||
+				!this.config.isSnappingEnabled() ||
+				this.config.isShiftHeld()
+			)
 				return frameTime;
 
 			const snapPoints =

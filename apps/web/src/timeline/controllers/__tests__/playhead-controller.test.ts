@@ -70,6 +70,7 @@ function buildController() {
 		duration: mediaTime({ ticks: 100_000 }),
 		getActiveProjectFps: () => ({ numerator: 30, denominator: 1 }),
 		isShiftHeld: () => false,
+		isSnappingEnabled: () => true,
 		getIsPlaying: () => false,
 		// The controller only needs the ruler's left coordinate in these tests.
 		// eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion

@@ -3,6 +3,7 @@ import { useEditor } from "@/editor/use-editor";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useShiftKey } from "@/hooks/use-shift-key";
 import { useEdgeAutoScroll } from "@/timeline/hooks/use-edge-auto-scroll";
+import { useTimelineStore } from "@/timeline/timeline-store";
 import {
 	PlayheadController,
 	type PlayheadConfig,
@@ -35,12 +36,14 @@ export function useTimelinePlayhead({
 }: UseTimelinePlayheadProps) {
 	const editor = useEditor();
 	const isShiftHeldRef = useShiftKey();
+	const snappingEnabled = useTimelineStore((state) => state.snappingEnabled);
 
 	const config: PlayheadConfig = {
 		zoomLevel,
 		duration: editor.timeline.getTotalDuration(),
 		getActiveProjectFps: () => editor.project.getActive()?.settings.fps ?? null,
 		isShiftHeld: () => isShiftHeldRef.current,
+		isSnappingEnabled: () => snappingEnabled,
 		getIsPlaying: () => editor.playback.getIsPlaying(),
 		getRulerEl: () => rulerRef.current,
 		getRulerScrollEl: () => rulerScrollRef.current,

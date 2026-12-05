@@ -48,7 +48,7 @@ export const useTimelineStore = create<TimelineStore>()(
 		}),
 		{
 			name: "timeline-store",
-			version: 1,
+			version: 2,
 			migrate: (persistedState) => {
 				const state =
 					typeof persistedState === "object" && persistedState !== null
@@ -58,17 +58,13 @@ export const useTimelineStore = create<TimelineStore>()(
 					state && "snappingEnabled" in state
 						? state.snappingEnabled
 						: undefined;
-				const rippleEditingEnabled =
-					state && "rippleEditingEnabled" in state
-						? state.rippleEditingEnabled
-						: undefined;
 				return {
 					snappingEnabled:
 						typeof snappingEnabled === "boolean" ? snappingEnabled : true,
-					rippleEditingEnabled:
-						typeof rippleEditingEnabled === "boolean"
-							? rippleEditingEnabled
-							: false,
+					// v1 force-wrote `true` for every browser that had opened the
+					// editor, so the default flip back to off never reached them.
+					// Reset once here; later toggles persist normally.
+					rippleEditingEnabled: false,
 				};
 			},
 			partialize: (state) => ({
