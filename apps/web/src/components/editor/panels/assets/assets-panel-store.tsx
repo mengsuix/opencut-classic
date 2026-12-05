@@ -31,6 +31,8 @@ export const VISIBLE_TAB_KEYS = [
 	"effects",
 	"sounds",
 	"text",
+	"transitions",
+	"captions",
 	"settings",
 ] as const satisfies readonly Tab[];
 
