@@ -989,9 +989,35 @@ const ELEMENT_TYPE_ICONS: Record<ElementType, IconSvgElement> = {
 };
 
 /**
+ * The icon + name chip itself, on a dark backdrop so it stays readable over
+ * white thumbnails and any track colour.
+ */
+function ElementNameBadge({
+	type,
+	name,
+	trailing,
+}: {
+	type: ElementType;
+	name: string;
+	trailing?: ReactNode;
+}) {
+	return (
+		<div className="flex min-w-0 items-center gap-1 rounded-sm bg-black/55 px-1.5 py-0.5">
+			<HugeiconsIcon
+				icon={ELEMENT_TYPE_ICONS[type]}
+				className="size-4 shrink-0 text-white"
+			/>
+			<span className="truncate text-xs text-white">{name}</span>
+			{trailing}
+		</div>
+	);
+}
+
+/**
  * Every element's leading header: type icon + name, so a clip can be matched
- * back to the panel it came from. Media elements pass their asset name; the
- * rest pass the name the system shows in its panel.
+ * back to the panel it came from. Media elements and fx assets (html/code,
+ * backed by a library .ocfx) pass their asset name; the rest pass the name the
+ * system shows in its panel.
  */
 function ElementHeader({
 	type,
@@ -1003,13 +1029,8 @@ function ElementHeader({
 	trailing?: ReactNode;
 }) {
 	return (
-		<div className="flex size-full items-center justify-start gap-1 pl-2">
-			<HugeiconsIcon
-				icon={ELEMENT_TYPE_ICONS[type]}
-				className="size-4 shrink-0 text-white"
-			/>
-			<span className="truncate text-xs text-white">{name}</span>
-			{trailing}
+		<div className="flex size-full items-center justify-start pl-2">
+			<ElementNameBadge type={type} name={name} trailing={trailing} />
 		</div>
 	);
 }
@@ -1045,14 +1066,26 @@ function EffectElementContent({
 	);
 }
 
-function HtmlElementContent() {
+function HtmlElementContent({
+	element,
+}: {
+	element: Extract<TimelineElementType, { type: "html" }>;
+}) {
 	const t = useT();
-	return <ElementHeader type="html" name={t("timeline.typeHtml")} />;
+	return (
+		<ElementHeader type="html" name={element.name || t("timeline.typeHtml")} />
+	);
 }
 
-function CodeElementContent() {
+function CodeElementContent({
+	element,
+}: {
+	element: Extract<TimelineElementType, { type: "code" }>;
+}) {
 	const t = useT();
-	return <ElementHeader type="code" name={t("timeline.typeCode")} />;
+	return (
+		<ElementHeader type="code" name={element.name || t("timeline.typeCode")} />
+	);
 }
 
 function StickerElementContent() {
@@ -1124,7 +1157,7 @@ function AudioElementContent({
 	if (audioBuffer || audioUrl || sourceFile) {
 		return (
 			<div className="group/audio relative size-full">
-				<MediaElementHeader type="audio" name={mediaLabel} hasFade={false} />
+				<MediaElementHeader type="audio" name={mediaLabel} />
 				<div className="absolute inset-x-0 top-5 bottom-0 overflow-hidden">
 					<AudioWaveform
 						sourceKey={sourceKey}
@@ -1228,7 +1261,6 @@ function TiledMediaContent({
 						<EffectsButton element={element} track={track} />
 					) : null
 				}
-				hasFade={true}
 			/>
 		</>
 	);
@@ -1362,34 +1394,19 @@ function MediaElementHeader({
 	type,
 	name,
 	leading,
-	hasFade,
 }: {
 	type: ElementType;
 	name?: string | null;
 	leading?: ReactNode;
-	hasFade?: boolean;
 }) {
 	if (!name && !leading) {
 		return null;
 	}
 
 	return (
-		<div
-			className={cn(
-				"absolute top-0 left-0 flex h-5 w-full items-center gap-1 bg-linear-to-b pl-2",
-				hasFade && "from-black/30 to-transparent",
-			)}
-		>
+		<div className="absolute top-0 left-0 flex h-5 w-full items-center gap-1 pl-2">
 			{leading}
-			{name && (
-				<>
-					<HugeiconsIcon
-						icon={ELEMENT_TYPE_ICONS[type]}
-						className="size-4 shrink-0 text-white"
-					/>
-					<span className="truncate text-xs text-white">{name}</span>
-				</>
-			)}
+			{name && <ElementNameBadge type={type} name={name} />}
 		</div>
 	);
 }
@@ -1410,9 +1427,9 @@ function ElementContent({
 		case "graphic":
 			return <GraphicElementContent element={element} />;
 		case "html":
-			return <HtmlElementContent />;
+			return <HtmlElementContent element={element} />;
 		case "code":
-			return <CodeElementContent />;
+			return <CodeElementContent element={element} />;
 		case "audio":
 			return (
 				<AudioElementContent
