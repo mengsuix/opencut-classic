@@ -19,7 +19,7 @@ import type { MediaTime } from "@/wasm";
 export interface DraggableItemProps {
 	name: string;
 	preview: ReactNode;
-	dragData: TimelineDragData;
+	dragData?: TimelineDragData;
 	onDragStart?: ({ e }: { e: React.DragEvent }) => void;
 	onAddToTimeline?: ({ currentTime }: { currentTime: MediaTime }) => void;
 	/** 传入时卡片 hover 显示"添加到 AI 引用"按钮（素材面板用） */
@@ -30,7 +30,9 @@ export interface DraggableItemProps {
 	shouldShowPlusOnDrag?: boolean;
 	shouldShowLabel?: boolean;
 	isRounded?: boolean;
-	variant?: "card" | "compact";
+	variant?: "card" | "compact" | "row";
+	/** row 变体右侧的操作按钮，hover 时由调用方控制显隐 */
+	actions?: ReactNode;
 	isDraggable?: boolean;
 }
 
@@ -48,6 +50,7 @@ export function DraggableItem({
 	shouldShowLabel = true,
 	isRounded = true,
 	variant = "card",
+	actions,
 	isDraggable = true,
 }: DraggableItemProps) {
 	const [isDragging, setIsDragging] = useState(false);
@@ -79,6 +82,7 @@ export function DraggableItem({
 	}, [isDragging]);
 
 	const handleDragStart = (event: React.DragEvent) => {
+		if (!dragData) return;
 		event.dataTransfer.setDragImage(emptyImg, 0, 0);
 
 		editor.timeline.dragSource.begin({
@@ -158,7 +162,7 @@ export function DraggableItem({
 						)}
 					</div>
 				</div>
-			) : (
+			) : variant === "compact" ? (
 				<div
 					ref={dragRef}
 					className={cn("group relative w-full", containerClassName)}
@@ -181,6 +185,33 @@ export function DraggableItem({
 							{name}
 						</span>
 					</button>
+				</div>
+			) : (
+				<div
+					ref={dragRef}
+					className={cn("group relative w-full", containerClassName)}
+				>
+					<div
+						className={cn(
+							"flex h-10 w-full cursor-default items-center gap-3 px-1",
+							isDraggable && "[&::-webkit-drag-ghost]:opacity-0",
+							className,
+						)}
+						draggable={isDraggable}
+						onDragStart={isDraggable ? handleDragStart : undefined}
+						onDragEnd={isDraggable ? handleDragEnd : undefined}
+					>
+						<div className="size-10 shrink-0 overflow-hidden rounded-sm">
+							{preview}
+						</div>
+						<span
+							className="w-full flex-1 truncate text-left text-sm"
+							title={name}
+						>
+							{name}
+						</span>
+						{actions}
+					</div>
 				</div>
 			)}
 

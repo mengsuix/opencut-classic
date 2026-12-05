@@ -1,11 +1,23 @@
 "use client";
 
-import { useEffect, useRef, useCallback, useState } from "react";
-import { Code, Plus, X } from "lucide-react";
+import { useEffect, useRef, useCallback, useState, type ReactNode } from "react";
+import {
+	Aperture,
+	Code,
+	Droplets,
+	Eraser,
+	Film,
+	Focus,
+	Grid3x3,
+	Palette,
+	Plus,
+	Sparkles,
+	X,
+	type LucideIcon,
+} from "lucide-react";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
 import { MediaPreview } from "@/components/editor/panels/assets/views/assets";
-import { AspectRatio } from "@/components/ui/aspect-ratio";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -52,7 +64,7 @@ export function EffectsView() {
 				<span className="text-muted-foreground text-xs">
 					{t("assets.builtinEffects")}
 				</span>
-				<EffectsGrid effects={effects} />
+				<EffectsList effects={effects} />
 			</div>
 		</PanelView>
 	);
@@ -79,12 +91,7 @@ function GeneratedFxSection() {
 					{t("assets.generatedFxEmpty")}
 				</p>
 			) : (
-				<div
-					className="grid gap-2"
-					style={{
-						gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))",
-					}}
-				>
+				<div className="flex flex-col gap-1">
 					{presets.map((preset) => (
 						<HtmlPresetItem key={preset.id} preset={preset} />
 					))}
@@ -97,21 +104,20 @@ function GeneratedFxSection() {
 	);
 }
 
-function ItemButton({
-	className,
+function RowActionButton({
 	title,
 	onClick,
 	children,
 }: {
-	className?: string;
-	title?: string;
+	title: string;
 	onClick: () => void;
-	children: React.ReactNode;
+	children: ReactNode;
 }) {
 	return (
 		<Button
 			size="icon"
-			className={className}
+			variant="ghost"
+			className="size-5 opacity-0 group-hover:opacity-100"
 			title={title}
 			onClick={(e) => {
 				e.preventDefault();
@@ -123,9 +129,6 @@ function ItemButton({
 		</Button>
 	);
 }
-
-const ITEM_BUTTON_CLASS =
-	"bg-background hover:bg-background text-foreground absolute size-5 opacity-0 group-hover:opacity-100";
 
 function HtmlPresetItem({ preset }: { preset: HtmlPreset }) {
 	const t = useT();
@@ -176,36 +179,28 @@ function HtmlPresetItem({ preset }: { preset: HtmlPreset }) {
 
 	return (
 		<>
-			<div className="group relative w-full">
-				<div className="relative flex h-auto w-full flex-col gap-1">
-					<AspectRatio
-						ratio={1}
-						className="bg-accent relative overflow-hidden rounded-sm"
-					>
-						<HtmlPresetPreview preset={preset} />
-						<ItemButton
-							className={`${ITEM_BUTTON_CLASS} right-2 bottom-2`}
+			<DraggableItem
+				name={preset.name}
+				preview={<HtmlPresetPreview preset={preset} />}
+				variant="row"
+				isDraggable={false}
+				actions={
+					<>
+						<RowActionButton
 							title={t("assets.addToTimelineOrDrag")}
 							onClick={insertPreset}
 						>
 							<Plus />
-						</ItemButton>
-						<ItemButton
-							className={`${ITEM_BUTTON_CLASS} top-2 right-2`}
+						</RowActionButton>
+						<RowActionButton
 							title={t("common.delete")}
 							onClick={handleRemoveClick}
 						>
 							<X />
-						</ItemButton>
-					</AspectRatio>
-					<span
-						className="text-muted-foreground w-full truncate text-left text-[0.7rem]"
-						title={preset.name}
-					>
-						{preset.name}
-					</span>
-				</div>
-			</div>
+						</RowActionButton>
+					</>
+				}
+			/>
 			<AlertDialog
 				open={usedInstanceCount !== null}
 				onOpenChange={(open) => {
@@ -334,34 +329,39 @@ function GeneratedMediaItem({ asset }: { asset: MediaAsset }) {
 
 	return (
 		<>
-			<div className="group relative">
-				<DraggableItem
-					name={asset.name}
-					preview={<MediaPreview item={asset} variant="grid" />}
-					dragData={{
-						id: asset.id,
-						type: "media",
-						mediaType: asset.type,
-						name: asset.name,
-						...(asset.type !== "audio" && {
-							targetElementTypes: [...MASKABLE_ELEMENT_TYPES],
-						}),
-					}}
-					shouldShowPlusOnDrag={false}
-					onAddToTimeline={addToTimeline}
-					aspectRatio={1}
-					variant="card"
-					isRounded
-					containerClassName="w-full"
-				/>
-				<ItemButton
-					className={`${ITEM_BUTTON_CLASS} top-2 right-2`}
-					title={t("common.delete")}
-					onClick={handleRemoveClick}
-				>
-					<X />
-				</ItemButton>
-			</div>
+			<DraggableItem
+				name={asset.name}
+				preview={<MediaPreview item={asset} variant="compact" />}
+				dragData={{
+					id: asset.id,
+					type: "media",
+					mediaType: asset.type,
+					name: asset.name,
+					...(asset.type !== "audio" && {
+						targetElementTypes: [...MASKABLE_ELEMENT_TYPES],
+					}),
+				}}
+				shouldShowPlusOnDrag={false}
+				variant="row"
+				actions={
+					<>
+						<RowActionButton
+							title={t("assets.addToTimelineOrDrag")}
+							onClick={() =>
+								addToTimeline({ currentTime: editor.playback.getCurrentTime() })
+							}
+						>
+							<Plus />
+						</RowActionButton>
+						<RowActionButton
+							title={t("common.delete")}
+							onClick={handleRemoveClick}
+						>
+							<X />
+						</RowActionButton>
+					</>
+				}
+			/>
 			<AlertDialog
 				open={usedInstanceCount !== null}
 				onOpenChange={(open) => {
@@ -397,12 +397,9 @@ function GeneratedMediaItem({ asset }: { asset: MediaAsset }) {
 	);
 }
 
-function EffectsGrid({ effects }: { effects: EffectDefinition[] }) {
+function EffectsList({ effects }: { effects: EffectDefinition[] }) {
 	return (
-		<div
-			className="grid gap-2"
-			style={{ gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))" }}
-		>
+		<div className="flex flex-col gap-1">
 			{effects.map((effect) => (
 				<EffectItem key={effect.type} effect={effect} />
 			))}
@@ -431,8 +428,18 @@ export function EffectPreviewCanvas({ effectType }: { effectType: string }) {
 	return <canvas ref={canvasRef} className="size-full" />;
 }
 
+const EFFECT_ICONS: Record<string, LucideIcon> = {
+	blur: Droplets,
+	"color-adjust": Palette,
+	"chroma-key": Eraser,
+	sharpen: Focus,
+	pixelate: Grid3x3,
+	vignette: Aperture,
+	filter: Film,
+};
+
 function EffectItem({ effect }: { effect: EffectDefinition }) {
-	useT();
+	const t = useT();
 	const editor = useEditor();
 
 	const handleAddToTimeline = useCallback(() => {
@@ -448,7 +455,12 @@ function EffectItem({ effect }: { effect: EffectDefinition }) {
 		});
 	}, [editor, effect.type]);
 
-	const preview = <EffectPreviewCanvas effectType={effect.type} />;
+	const Icon = EFFECT_ICONS[effect.type] ?? Sparkles;
+	const preview = (
+		<div className="bg-muted flex size-full items-center justify-center">
+			<Icon className="text-muted-foreground size-4" />
+		</div>
+	);
 
 	return (
 		<DraggableItem
@@ -461,11 +473,15 @@ function EffectItem({ effect }: { effect: EffectDefinition }) {
 				effectType: effect.type,
 				targetElementTypes: EFFECT_TARGET_ELEMENT_TYPES,
 			}}
-			onAddToTimeline={handleAddToTimeline}
-			aspectRatio={1}
-			isRounded
-			variant="card"
-			containerClassName="w-full"
+			variant="row"
+			actions={
+				<RowActionButton
+					title={t("assets.addToTimelineOrDrag")}
+					onClick={handleAddToTimeline}
+				>
+					<Plus />
+				</RowActionButton>
+			}
 		/>
 	);
 }
