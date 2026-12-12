@@ -24,7 +24,7 @@ import {
 	MagicWand05Icon,
 	DashboardSpeed02Icon,
 	Motion01Icon,
-	MaskIcon,
+	LayerMask01Icon,
 } from "@hugeicons/core-free-icons";
 import { t } from "@/i18n";
 import { ElementParamsTab } from "./components/element-params-tab";
@@ -183,7 +183,7 @@ function buildMasksTab({
 	return {
 		id: "masks",
 		label: t("properties.tabMasks"),
-		icon: <HugeiconsIcon icon={MaskIcon} size={16} />,
+		icon: <HugeiconsIcon icon={LayerMask01Icon} size={16} />,
 		content: ({ trackId }) => <MasksTab element={element} trackId={trackId} />,
 	};
 }

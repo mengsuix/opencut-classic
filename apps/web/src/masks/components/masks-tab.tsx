@@ -16,6 +16,7 @@ import {
 	ArrowExpandIcon,
 	Delete02Icon,
 	FeatherIcon,
+	LayerMask01Icon,
 	PlusSignIcon,
 	RotateClockwiseIcon,
 	TextFontIcon,
@@ -61,7 +62,6 @@ import {
 import { usePropertyDraft } from "@/components/editor/panels/properties/hooks/use-property-draft";
 import {
 	OcMirrorIcon,
-	OcShapesIcon,
 	OcTextHeightIcon,
 	OcTextWidthIcon,
 } from "@/components/icons";
@@ -807,7 +807,11 @@ function EmptyView({ onAddMask }: EmptyViewProps) {
 	const t = useT();
 	return (
 		<div className="flex flex-col h-full items-center justify-center gap-4 text-center">
-			<OcShapesIcon className="size-10 text-muted-foreground" strokeWidth={1} />
+			<HugeiconsIcon
+				icon={LayerMask01Icon}
+				className="size-10 text-muted-foreground"
+				strokeWidth={1}
+			/>
 			<div className="flex flex-col gap-2">
 				<h3 className="font-medium text-foreground">{t("properties.noMasks")}</h3>
 				<p className="text-muted-foreground text-sm text-balance max-w-40">
