@@ -12,9 +12,18 @@ function getAssetLabel({ count }: { count: number }): string {
 
 function waitForNextPaint(): Promise<void> {
 	return new Promise((resolve) => {
+		let settled = false;
+		const done = () => {
+			if (settled) return;
+			settled = true;
+			resolve();
+		};
+
 		requestAnimationFrame(() => {
-			requestAnimationFrame(() => resolve());
+			requestAnimationFrame(done);
 		});
+		// 标签页隐藏或被遮挡时 rAF 不会触发，超时兜底避免上传流程永久挂起。
+		setTimeout(done, 100);
 	});
 }
 

@@ -56,6 +56,7 @@ import {
 	Redo02Icon,
 	Clock01Icon,
 	PlusSignIcon,
+	PreviousIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { OcRippleIcon } from "@/components/icons";
@@ -193,6 +194,14 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 	return (
 		<div className="flex items-center gap-1">
 			<TooltipProvider delayDuration={500}>
+				<ToolbarButton
+					icon={<HugeiconsIcon icon={PreviousIcon} />}
+					tooltip={t("shell.actionGotoStart")}
+					onClick={({ event }) => handleAction({ action: "goto-start", event })}
+				/>
+
+				<div className="bg-border mx-1 h-6 w-px" />
+
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={Undo02Icon} />}
 					tooltip="撤销"
