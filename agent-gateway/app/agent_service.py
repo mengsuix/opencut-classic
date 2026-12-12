@@ -333,14 +333,21 @@ class AgentService:
                 if dropped:
                     logger.info(f"[Agent] [{session_id[:8]}] 丢弃上一轮残留消息: {dropped} 条")
 
+                # 图片不落库：纯图片消息补一句标记，历史里才不会是空气泡。
+                # 只改落库文本，模型输入仍是原 message（图片走 CLI transcript）。
+                stored_message = (
+                    f"（附 {len(images)} 张图片）"
+                    if images and not message.strip()
+                    else message
+                )
                 await db.execute(
                     "INSERT INTO agent_messages (session_id, role, content, created_at) "
                     "VALUES ($1, 'user', $2, $3)",
                     session_id,
-                    message,
+                    stored_message,
                     time.time(),
                 )
-                state.original_user_messages.append(message)
+                state.original_user_messages.append(stored_message)
                 state.change_log.clear()
                 state.turn_open = True
                 if images:
