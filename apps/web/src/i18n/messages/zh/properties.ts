@@ -5,6 +5,7 @@ export const properties = {
 	"properties.tabSpeed": "速度",
 	"properties.tabMasks": "蒙版",
 	"properties.tabEffects": "特效",
+	"properties.tabAnimation": "动画",
 	"properties.tabText": "文本",
 	"properties.tabGraphic": "图形",
 	"properties.tabHtml": "内容",

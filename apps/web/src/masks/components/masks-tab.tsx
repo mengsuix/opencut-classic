@@ -10,7 +10,6 @@ import {
 } from "@/masks";
 import { useEditor } from "@/editor/use-editor";
 import { useElementPreview } from "@/timeline/hooks/use-element-preview";
-import { useMenuPreview } from "@/editor/use-menu-preview";
 import { getVisibleElementsWithBounds } from "@/preview/element-bounds";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -148,7 +147,6 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 	const masks = element.masks ?? [];
 	const renderMasks = renderElement.masks ?? masks;
 	const hasMask = masks.length > 0;
-	const { onPointerLeave, onOpenChange, markCommitted } = useMenuPreview();
 	const [isDropdownOpen, setIsDropdownOpen] = useState(false);
 	const elementBounds = useMemo(() => {
 		const clampedTime = Math.min(
@@ -180,16 +178,15 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 	const handleDropdownOpenChange = (open: boolean) => {
 		if (hasMask && open) return;
 		setIsDropdownOpen(open);
-		onOpenChange(open);
 	};
 
-	const previewMask = ({ maskType }: { maskType: MaskType }) => {
-		editor.timeline.previewElements({
+	const commitMask = ({ maskType }: { maskType: MaskType }) => {
+		editor.timeline.updateElements({
 			updates: [
 				{
 					trackId,
 					elementId: element.id,
-					updates: {
+					patch: {
 						masks: [
 							buildDefaultMaskInstance({
 								maskType,
@@ -205,35 +202,6 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 				},
 			],
 		});
-	};
-
-	const commitMask = ({ maskType }: { maskType: MaskType }) => {
-		if (editor.timeline.isPreviewActive()) {
-			editor.timeline.commitPreview();
-		} else {
-			editor.timeline.updateElements({
-				updates: [
-					{
-						trackId,
-						elementId: element.id,
-						patch: {
-							masks: [
-								buildDefaultMaskInstance({
-									maskType,
-									elementSize: elementBounds
-										? {
-												width: elementBounds.width,
-												height: elementBounds.height,
-											}
-										: undefined,
-								}),
-							],
-						} as Partial<MaskableElement>,
-					},
-				],
-			});
-		}
-		markCommitted();
 		setIsDropdownOpen(false);
 	};
 
@@ -286,13 +254,10 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 							</Button>
 						</DropdownMenuTrigger>
 					)}
-					<DropdownMenuContent className="w-40" onPointerLeave={onPointerLeave}>
+					<DropdownMenuContent className="w-40">
 						{maskDefs.map((definition) => (
 							<DropdownMenuItem
 								key={definition.type}
-								onPointerEnter={() =>
-									previewMask({ maskType: definition.type })
-								}
 								onClick={() => commitMask({ maskType: definition.type })}
 							>
 								<HugeiconsIcon {...definition.icon} />

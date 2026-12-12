@@ -1762,7 +1762,7 @@ function AttachmentMenuItems({
 			))}
 			{showTransition && (
 				<ContextMenuItem
-					icon={<HugeiconsIcon icon={MagicWand05Icon} />}
+					icon={<HugeiconsIcon icon={TransitionLeftIcon} />}
 					disabled={disabled}
 					onClick={(event: React.MouseEvent) => {
 						event.stopPropagation();

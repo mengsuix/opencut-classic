@@ -23,6 +23,8 @@ import {
 	MusicNote03Icon,
 	MagicWand05Icon,
 	DashboardSpeed02Icon,
+	Motion01Icon,
+	MaskIcon,
 } from "@hugeicons/core-free-icons";
 import { t } from "@/i18n";
 import { ElementParamsTab } from "./components/element-params-tab";
@@ -42,7 +44,17 @@ const TRANSFORM_PARAM_KEYS = [
 ] as const;
 
 const BLENDING_PARAM_KEYS = ["opacity", "blendMode"] as const;
-const AUDIO_PARAM_KEYS = ["volume", "muted"] as const;
+const AUDIO_PARAM_KEYS = ["volume", "muted", "fadeIn", "fadeOut"] as const;
+const ANIMATION_PARAM_KEYS = [
+	"animIn.type",
+	"animIn.duration",
+	"animOut.type",
+	"animOut.duration",
+	"animLoop.type",
+	"animLoop.duration",
+	"transition.type",
+	"transition.duration",
+] as const;
 const TEXT_PARAM_KEYS = [
 	"content",
 	"fontFamily",
@@ -61,6 +73,17 @@ const TEXT_PARAM_KEYS = [
 	"background.paddingY",
 	"background.offsetX",
 	"background.offsetY",
+	"stroke.enabled",
+	"stroke.color",
+	"stroke.width",
+	"shadow.enabled",
+	"shadow.color",
+	"shadow.blur",
+	"shadow.offsetX",
+	"shadow.offsetY",
+	"gradient.enabled",
+	"gradient.color",
+	"gradient.angle",
 ] as const;
 
 export type TabContentProps = {
@@ -160,8 +183,28 @@ function buildMasksTab({
 	return {
 		id: "masks",
 		label: t("properties.tabMasks"),
-		icon: <OcShapesIcon size={16} />,
+		icon: <HugeiconsIcon icon={MaskIcon} size={16} />,
 		content: ({ trackId }) => <MasksTab element={element} trackId={trackId} />,
+	};
+}
+
+function buildAnimationTab({
+	element,
+}: {
+	element: TimelineElement;
+}): PropertiesTabDef {
+	return {
+		id: "animation",
+		label: t("properties.tabAnimation"),
+		icon: <HugeiconsIcon icon={Motion01Icon} size={16} />,
+		content: ({ trackId }) => (
+			<ElementParamsTab
+				element={element}
+				trackId={trackId}
+				paramKeys={ANIMATION_PARAM_KEYS}
+				sectionKey="animation"
+			/>
+		),
 	};
 }
 
@@ -235,6 +278,7 @@ function getTextConfig({
 			buildTextTab({ element }),
 			buildTransformTab({ element }),
 			buildBlendingTab({ element }),
+			buildAnimationTab({ element }),
 			buildClipEffectsTab({ element }),
 		],
 	};
@@ -255,6 +299,7 @@ function getVideoConfig({
 			...(showAudioTab ? [buildAudioTab({ element })] : []),
 			buildSpeedTab({ element }),
 			buildBlendingTab({ element }),
+			buildAnimationTab({ element }),
 			buildMasksTab({ element }),
 			buildClipEffectsTab({ element }),
 		],
@@ -271,6 +316,7 @@ function getImageConfig({
 		tabs: [
 			buildTransformTab({ element }),
 			buildBlendingTab({ element }),
+			buildAnimationTab({ element }),
 			buildMasksTab({ element }),
 			buildClipEffectsTab({ element }),
 		],
@@ -287,6 +333,7 @@ function getStickerConfig({
 		tabs: [
 			buildTransformTab({ element }),
 			buildBlendingTab({ element }),
+			buildAnimationTab({ element }),
 			buildClipEffectsTab({ element }),
 		],
 	};
@@ -303,6 +350,7 @@ function getGraphicConfig({
 			buildGraphicTab({ element }),
 			buildTransformTab({ element }),
 			buildBlendingTab({ element }),
+			buildAnimationTab({ element }),
 			buildMasksTab({ element }),
 			buildClipEffectsTab({ element }),
 		],
@@ -320,6 +368,7 @@ function getHtmlConfig({
 			buildHtmlTab({ element }),
 			buildTransformTab({ element }),
 			buildBlendingTab({ element }),
+			buildAnimationTab({ element }),
 			buildClipEffectsTab({ element }),
 		],
 	};
@@ -335,6 +384,7 @@ function getCodeConfig({
 		tabs: [
 			buildTransformTab({ element }),
 			buildBlendingTab({ element }),
+			buildAnimationTab({ element }),
 			buildMasksTab({ element }),
 			buildClipEffectsTab({ element }),
 		],

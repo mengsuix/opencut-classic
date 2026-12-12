@@ -1,13 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import type { ParamValues } from "@/params";
+import type { ParamDefinition, ParamValue, ParamValues } from "@/params";
 import type { Effect } from "@/effects/types";
-import type { EffectElement, VisualElement } from "@/timeline";
+import type { EffectElement, TimelineElement, VisualElement } from "@/timeline";
 import { effectsRegistry } from "@/effects";
 import { useEditor } from "@/editor/use-editor";
 import { useT } from "@/i18n";
 import { useElementPreview } from "@/timeline/hooks/use-element-preview";
+import { useElementPlayhead } from "@/components/editor/panels/properties/hooks/use-element-playhead";
+import { useKeyframedParamProperty } from "@/components/editor/panels/properties/hooks/use-keyframed-param-property";
+import { buildEffectParamPath, resolveEffectParamsAtTime } from "@/animation";
+import type { MediaTime } from "@/wasm";
 import {
 	Section,
 	SectionContent,
@@ -89,31 +93,57 @@ export function ClipEffectsTab({
 		elementId: element.id,
 		fallback: element,
 	});
+	const { localTime, isPlayheadWithinElementRange } = useElementPlayhead({
+		startTime: element.startTime,
+		duration: element.duration,
+	});
 
 	const effects: Effect[] = element.effects ?? [];
+	const liveElement = renderElement as VisualElement;
 
 	const getRenderParams = ({ effectId }: { effectId: string }): ParamValues => {
-		return (
-			(renderElement as VisualElement).effects?.find((ef) => ef.id === effectId)
-				?.params ??
+		const params =
+			liveElement.effects?.find((ef) => ef.id === effectId)?.params ??
 			effects.find((ef) => ef.id === effectId)?.params ??
-			{}
-		);
+			{};
+		return resolveEffectParamsAtTime({
+			effectId,
+			params,
+			animations: liveElement.animations,
+			localTime,
+		});
 	};
+
+	const buildBaseUpdates = ({
+		effectId,
+		key,
+		value,
+	}: {
+		effectId: string;
+		key: string;
+		value: number | string | boolean;
+	}): Partial<TimelineElement> => ({
+		effects: (liveElement.effects ?? []).map((existing) =>
+			existing.id !== effectId
+				? existing
+				: { ...existing, params: { ...existing.params, [key]: value } },
+		),
+	});
 
 	const buildPreviewParam =
 		(effectId: string) =>
 		(key: string) =>
 		(value: number | string | boolean) => {
-			const updatedEffects = (
-				(renderElement as VisualElement).effects ?? []
-			).map((existing) =>
-				existing.id !== effectId
-					? existing
-					: { ...existing, params: { ...existing.params, [key]: value } },
-			);
-			previewUpdates({ effects: updatedEffects });
+			previewUpdates(buildBaseUpdates({ effectId, key, value }));
 		};
+
+	const keyframeContext: ClipEffectKeyframeContext = {
+		element: liveElement,
+		trackId,
+		localTime,
+		isPlayheadWithinElementRange,
+		buildBaseUpdates,
+	};
 
 	const handleDragStart = ({ index }: { index: number }) => setDragIndex(index);
 
@@ -188,6 +218,7 @@ export function ClipEffectsTab({
 									renderParams={getRenderParams({ effectId: effect.id })}
 									previewParam={buildPreviewParam(effect.id)}
 									onCommit={commit}
+									keyframeContext={keyframeContext}
 									onToggle={() =>
 										editor.timeline.toggleClipEffect({
 											trackId,
@@ -240,6 +271,102 @@ function EmptyView() {
 	);
 }
 
+type ClipEffectKeyframeContext = {
+	element: VisualElement;
+	trackId: string;
+	localTime: MediaTime;
+	isPlayheadWithinElementRange: boolean;
+	buildBaseUpdates: (args: {
+		effectId: string;
+		key: string;
+		value: number | string | boolean;
+	}) => Partial<TimelineElement>;
+};
+
+function EffectParamField({
+	param,
+	effectId,
+	value,
+	previewParam,
+	onCommit,
+	keyframeContext,
+}: {
+	param: ParamDefinition;
+	effectId: string;
+	value: ParamValue;
+	previewParam: (key: string) => (value: number | string | boolean) => void;
+	onCommit: () => void;
+	keyframeContext?: ClipEffectKeyframeContext;
+}) {
+	if (!keyframeContext) {
+		return (
+			<PropertyParamField
+				param={param}
+				value={value}
+				onPreview={previewParam(param.key)}
+				onCommit={onCommit}
+			/>
+		);
+	}
+
+	return (
+		<KeyframedEffectParamField
+			param={param}
+			effectId={effectId}
+			value={value}
+			keyframeContext={keyframeContext}
+		/>
+	);
+}
+
+function KeyframedEffectParamField({
+	param,
+	effectId,
+	value,
+	keyframeContext,
+}: {
+	param: ParamDefinition;
+	effectId: string;
+	value: ParamValue;
+	keyframeContext: ClipEffectKeyframeContext;
+}) {
+	const animatedParam = useKeyframedParamProperty({
+		param,
+		trackId: keyframeContext.trackId,
+		elementId: keyframeContext.element.id,
+		animations: keyframeContext.element.animations,
+		propertyPath: buildEffectParamPath({ effectId, paramKey: param.key }),
+		localTime: keyframeContext.localTime,
+		isPlayheadWithinElementRange:
+			keyframeContext.isPlayheadWithinElementRange,
+		resolvedValue: value,
+		buildBaseUpdates: ({ value: nextValue }) =>
+			keyframeContext.buildBaseUpdates({
+				effectId,
+				key: param.key,
+				value: nextValue,
+			}),
+	});
+
+	return (
+		<PropertyParamField
+			param={param}
+			value={value}
+			onPreview={animatedParam.onPreview}
+			onCommit={animatedParam.onCommit}
+			keyframe={
+				param.keyframable === false
+					? undefined
+					: {
+							isActive: animatedParam.isKeyframedAtTime,
+							isDisabled: !keyframeContext.isPlayheadWithinElementRange,
+							onToggle: animatedParam.toggleKeyframe,
+						}
+			}
+		/>
+	);
+}
+
 function EffectSection({
 	effect,
 	renderParams,
@@ -247,6 +374,7 @@ function EffectSection({
 	onCommit,
 	onToggle,
 	onRemove,
+	keyframeContext,
 }: {
 	effect: Effect;
 	renderParams: ParamValues;
@@ -254,6 +382,7 @@ function EffectSection({
 	onCommit: () => void;
 	onToggle?: () => void;
 	onRemove?: () => void;
+	keyframeContext?: ClipEffectKeyframeContext;
 }) {
 	const t = useT();
 	// Legacy projects can carry effects whose definitions were removed — render
@@ -337,11 +466,13 @@ function EffectSection({
 					{definition.params.map((param) => (
 						<div key={param.key} className="flex flex-col gap-3.5">
 							<div className="px-4">
-								<PropertyParamField
+								<EffectParamField
 									param={param}
+									effectId={effect.id}
 									value={renderParams[param.key] ?? param.default}
-									onPreview={previewParam(param.key)}
+									previewParam={previewParam}
 									onCommit={onCommit}
+									keyframeContext={keyframeContext}
 								/>
 							</div>
 							<Separator />

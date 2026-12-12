@@ -5,6 +5,7 @@ export const properties = {
 	"properties.tabSpeed": "Speed",
 	"properties.tabMasks": "Masks",
 	"properties.tabEffects": "Effects",
+	"properties.tabAnimation": "Animation",
 	"properties.tabText": "Text",
 	"properties.tabGraphic": "Graphic",
 	"properties.tabHtml": "Content",
