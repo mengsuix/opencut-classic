@@ -116,6 +116,13 @@ const ELEMENT_RING_WIDTH_PX = 1.5;
  */
 const SELECTED_RING_WIDTH_PX = 2;
 const SELECTED_RING_EDGE_PX = 1;
+/**
+ * Horizontal inset of the element body. The ring is drawn outward from the
+ * body, so the inset has to cover its full width — a clip starting at time 0
+ * sits flush against the scroll container's left edge, which would otherwise
+ * clip the outer half of its ring.
+ */
+const ELEMENT_RING_INSET_PX = SELECTED_RING_WIDTH_PX + SELECTED_RING_EDGE_PX;
 
 const PixelsPerSecondContext = createContext<number | null>(null);
 const THUMBNAIL_ASPECT_RATIO = 16 / 9;
@@ -605,8 +612,8 @@ function ElementInner({
 		<div
 			className="absolute top-0 bottom-0"
 			style={{
-				left: `${ELEMENT_RING_WIDTH_PX}px`,
-				right: `${ELEMENT_RING_WIDTH_PX}px`,
+				left: `${ELEMENT_RING_INSET_PX}px`,
+				right: `${ELEMENT_RING_INSET_PX}px`,
 			}}
 		>
 			<div

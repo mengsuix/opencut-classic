@@ -16,4 +16,10 @@ export const TIMELINE_TRACK_GAP_PX = 6;
 export const TIMELINE_TRACK_LABELS_COLUMN_WIDTH_PX = 116;
 export const TIMELINE_RULER_HEIGHT_PX = 22;
 export const TIMELINE_SCROLLBAR_SIZE_PX = 12;
-export const TIMELINE_CONTENT_TOP_PADDING_PX = 2;
+/**
+ * Space above the first track row. Must fit the selection ring, which is drawn
+ * as an outer box-shadow (2px white + 1px dark edge) and therefore overflows
+ * the row by 3px — with less room the scroll area clips the ring's top edge on
+ * the first track.
+ */
+export const TIMELINE_CONTENT_TOP_PADDING_PX = 4;
