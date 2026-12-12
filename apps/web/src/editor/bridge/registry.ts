@@ -1702,7 +1702,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"timeline.add_text": {
 		description:
-			"Add a text element with sensible defaults. Returns the inserted element ref. For paged typewriter subtitles, call subtitles.plan first and use its ready pages with the same position/style; ordinary titles do not need planning. Text style params include stroke.enabled/stroke.color/stroke.width, shadow.enabled/shadow.color/shadow.blur/shadow.offsetX/shadow.offsetY, gradient.enabled/gradient.color/gradient.angle, and entrance animation animIn.type (none|fade|pop|typewriter) + animIn.duration (seconds).",
+			"Add a text element with sensible defaults. Returns the inserted element ref. For paged typewriter subtitles, call subtitles.plan first and use its ready pages with the same position/style; ordinary titles do not need planning. Text style params include stroke.enabled/stroke.color/stroke.width, shadow.enabled/shadow.color/shadow.blur/shadow.offsetX/shadow.offsetY, gradient.enabled/gradient.color/gradient.angle, and entrance animation animIn.type (none|fade|pop|typewriter|fade-chars|pop-chars) + animIn.duration (seconds); animOut.type takes the same values, animLoop.type is none|pulse|blink|shake.",
 		args: {
 			content: "string",
 			startTime: "seconds?",
@@ -2245,7 +2245,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"timeline.update_elements": {
 		description:
-			'Patch elements. Visual props go in patch.params as flat keys, e.g. { params: { "transform.positionX": 120, "transform.positionY": 680, "opacity": 0.5, "muted": true } }; time fields (startTime/duration/trimStart/trimEnd, seconds) and state flags (hidden, isSourceAudioEnabled) at patch root. Unknown root fields are rejected. Note: patching duration drops keyframes beyond the new duration — the response reports keyframe impact when that happens.',
+			'Patch elements. Visual props go in patch.params as flat keys, e.g. { params: { "transform.positionX": 120, "transform.positionY": 680, "opacity": 0.5, "muted": true } }; time fields (startTime/duration/trimStart/trimEnd, seconds) and state flags (hidden, isSourceAudioEnabled) at patch root. Unknown root fields are rejected. Note: patching duration drops keyframes beyond the new duration — the response reports keyframe impact when that happens. Entrance/exit animation also lives in params: animIn.type + animIn.duration and animOut.type + animOut.duration (seconds) play over the first/last N seconds of the element itself, so they work on a standalone element — unlike transition.type, which needs an adjacent element on the same track. Visual elements (video/image/sticker/graphic/html/code) accept none|fade|pop|zoom|slide-up|slide-down|slide-left|slide-right; text accepts none|fade|pop|typewriter|fade-chars|pop-chars and additionally animLoop.type (none|pulse|blink|shake) + animLoop.duration. audio and effect elements have no animation params. Call params.list for the exact definitions.',
 		args: {
 			updates: "[{ trackId, elementId, patch }]",
 			pushHistory: "boolean? (default true)",
@@ -4006,10 +4006,19 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"params.list": {
 		description:
-			"List built-in element params per element type (video/image/text/sticker/graphic/html/audio) with full definitions (key, label, type, default, min, max, step, options), plus legal keyframe propertyPaths (element params; effects.<effectId>.params.<key> for clip effects; masks.<maskId>.params.<key> for masks). Use this to discover legal param keys and enum values before calling timeline.update_elements, timeline.add_text or keyframes.upsert.",
+			"List built-in element params per element type (video/image/text/sticker/graphic/html/code/audio) with full definitions (key, label, type, default, min, max, step, options), plus legal keyframe propertyPaths (element params; effects.<effectId>.params.<key> for clip effects; masks.<maskId>.params.<key> for masks). Use this to discover legal param keys and enum values before calling timeline.update_elements, timeline.add_text or keyframes.upsert.",
 		run: () => ({
 			elementParams: (
-				["video", "image", "text", "sticker", "graphic", "html", "audio"] as const
+				[
+					"video",
+					"image",
+					"text",
+					"sticker",
+					"graphic",
+					"html",
+					"code",
+					"audio",
+				] as const
 			).map((elementType) => ({
 				elementType,
 				params: serializeParamDefinitions({ params: getBuiltInElementParams({ type: elementType }) }),
