@@ -4,6 +4,7 @@
  */
 
 import { create } from "zustand";
+import { toast } from "sonner";
 import {
 	getEditorWsUrl,
 	interruptAgent,
@@ -18,6 +19,43 @@ export interface AiChatMessage {
 	role: "user" | "assistant" | "system";
 	content: string;
 	timestamp: number;
+	/** 本轮附带的图片（data URL）。仅内存态：服务端只落库文本，刷新后不再回放。 */
+	attachments?: string[];
+}
+
+/** 待发送的图片附件：只进对话，不导入项目素材。 */
+export interface AiChatAttachment {
+	id: string;
+	name: string;
+	/** 读取中缺省：粘贴后先占位，FileReader 完成后才填入，供预览与发送。 */
+	dataUrl?: string;
+}
+
+/** 与网关校验保持一致：一次最多 4 张、单张不超过 5MB。 */
+export const MAX_CHAT_ATTACHMENTS = 4;
+export const MAX_CHAT_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+
+let attachmentSequence = 0;
+
+function readFileAsDataUrl({ file }: { file: File }): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(String(reader.result));
+		reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
+		reader.readAsDataURL(file);
+	});
+}
+
+function toAgentImage({ dataUrl }: { dataUrl: string }): {
+	mediaType: string;
+	data: string;
+} {
+	const separatorIndex = dataUrl.indexOf(";");
+	const commaIndex = dataUrl.indexOf(",");
+	return {
+		mediaType: dataUrl.slice("data:".length, separatorIndex),
+		data: dataUrl.slice(commaIndex + 1),
+	};
 }
 
 let messageSequence = 0;
@@ -98,6 +136,7 @@ interface AiChatState {
 	/** 本轮请求开始时间戳（ms），用于展示等待秒数；非发送中为 null */
 	sendStartedAt: number | null;
 	references: AiChatReference[];
+	attachments: AiChatAttachment[];
 
 	openPanel: ({ projectId }: { projectId: string }) => void;
 	closePanel: () => void;
@@ -105,6 +144,8 @@ interface AiChatState {
 	addReference: ({ reference }: { reference: AiChatReferenceInput }) => void;
 	removeReference: ({ refId }: { refId: string }) => void;
 	clearReferences: (options?: { resetNumbering?: boolean }) => void;
+	addAttachments: ({ files }: { files: File[] }) => Promise<void>;
+	removeAttachment: ({ id }: { id: string }) => void;
 	sendMessage: () => Promise<void>;
 	abort: () => void;
 	newSession: ({ projectId }: { projectId: string }) => void;
@@ -432,6 +473,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 			streamingText: "",
 			input: "",
 			toolStatus: "",
+			attachments: [],
 		});
 		try {
 			const session = await openAgentSession({ projectId, forceNew });
@@ -475,6 +517,7 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 		toolStatus: "",
 		sendStartedAt: null,
 		references: [],
+		attachments: [],
 
 		closePanel: () => {
 			sessionGeneration++;
@@ -484,7 +527,8 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 			bridgeCleanup = null;
 			set({
 				isOpen: false, sessionId: null, loading: false, sending: false,
-				streamingText: "", toolStatus: "", references: [], sendStartedAt: null,
+				streamingText: "", toolStatus: "", references: [], attachments: [],
+				sendStartedAt: null,
 			});
 		},
 
@@ -550,10 +594,61 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 			set({ references: [] });
 		},
 
+		addAttachments: async ({ files }) => {
+			const current = get().attachments;
+			if (current.length + files.length > MAX_CHAT_ATTACHMENTS) {
+				toast.error(`一次最多附带 ${MAX_CHAT_ATTACHMENTS} 张图片`);
+				return;
+			}
+			const oversized = files.find(
+				(file) => file.size > MAX_CHAT_ATTACHMENT_BYTES,
+			);
+			if (oversized) {
+				toast.error(
+					`「${oversized.name || "图片"}」超过 ${MAX_CHAT_ATTACHMENT_BYTES / (1024 * 1024)}MB`,
+				);
+				return;
+			}
+
+			// 先占位再读文件：粘贴后立刻有反馈，不用等 FileReader（大图可能几百毫秒）
+			const placeholders: AiChatAttachment[] = files.map((file) => ({
+				id: `a${++attachmentSequence}`,
+				name: file.name || "粘贴的图片",
+			}));
+			set({ attachments: [...get().attachments, ...placeholders] });
+
+			await Promise.all(
+				files.map(async (file, index) => {
+					const id = placeholders[index].id;
+					try {
+						const dataUrl = await readFileAsDataUrl({ file });
+						// 读取期间可能已被用户移除，map 不会把它加回来
+						set((state) => ({
+							attachments: state.attachments.map((item) =>
+								item.id === id ? { ...item, dataUrl } : item,
+							),
+						}));
+					} catch {
+						set((state) => ({
+							attachments: state.attachments.filter((item) => item.id !== id),
+						}));
+						toast.error("读取图片失败");
+					}
+				}),
+			);
+		},
+
+		removeAttachment: ({ id }) =>
+			set((state) => ({
+				attachments: state.attachments.filter((item) => item.id !== id),
+			})),
+
 		sendMessage: async () => {
-			const { input, sending, sessionId, references } = get();
+			const { input, sending, sessionId, references, attachments } = get();
 			const message = input.trim();
-			if (!message || sending || !sessionId) return;
+			// 允许只发图片不带文字；图片还在读取时不能发
+			if ((!message && attachments.length === 0) || sending || !sessionId) return;
+			if (attachments.some((item) => !item.dataUrl)) return;
 			const generation = sessionGeneration;
 
 			const fullMessage = references.length
@@ -565,12 +660,16 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 				role: "user",
 				content: fullMessage,
 				timestamp: nowSeconds(),
+				attachments: attachments.flatMap((item) =>
+					item.dataUrl ? [item.dataUrl] : [],
+				),
 			});
 			// 立即给出等待提示：首 token 到达前（长上下文可达 1-2 分钟）界面不能空着
 			// references 随快照一并清空：窗口期新增的引用不会被误清（与 input 策略一致，失败不恢复）
 			set({
 				input: "",
 				references: [],
+				attachments: [],
 				sending: true,
 				streamingText: "",
 				toolStatus: "思考中...",
@@ -585,6 +684,9 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 				const res = await sendAgentMessage({
 					sessionId,
 					message: fullMessage,
+					images: attachments.flatMap((item) =>
+						item.dataUrl ? [toAgentImage({ dataUrl: item.dataUrl })] : [],
+					),
 					signal: abortController.signal,
 				});
 				const reader = res.body?.getReader();

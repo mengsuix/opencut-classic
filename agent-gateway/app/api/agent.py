@@ -8,6 +8,8 @@
 """
 
 import asyncio
+import base64
+import binascii
 import time
 import uuid
 
@@ -24,6 +26,15 @@ router = APIRouter()
 # 断流打断的后台 task 强引用（asyncio 只持弱引用，不保存会被 GC 提前回收）
 _background_tasks: set[asyncio.Task] = set()
 
+MAX_IMAGES_PER_MESSAGE = 4
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+ALLOWED_IMAGE_MEDIA_TYPES = {
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+}
+
 
 async def _interrupt_quietly(session_id: str) -> None:
     try:
@@ -37,8 +48,44 @@ class OpenSessionRequest(BaseModel):
     force_new: bool = False
 
 
+class ImageAttachment(BaseModel):
+    """随消息附带的图片：base64 正文，不含 data: 前缀。"""
+
+    media_type: str
+    data: str
+
+
 class SendMessageRequest(BaseModel):
-    message: str = Field(..., min_length=1)
+    # 允许只发图片不带文字；两者都空才拒绝。
+    message: str = ""
+    images: list[ImageAttachment] = Field(default_factory=list)
+
+
+def _validated_images(req: SendMessageRequest) -> list[tuple[str, str]]:
+    if not req.message.strip() and not req.images:
+        raise HTTPException(status_code=400, detail="消息内容和图片不能同时为空")
+    if len(req.images) > MAX_IMAGES_PER_MESSAGE:
+        raise HTTPException(
+            status_code=400, detail=f"一次最多附带 {MAX_IMAGES_PER_MESSAGE} 张图片"
+        )
+
+    images: list[tuple[str, str]] = []
+    for image in req.images:
+        if image.media_type not in ALLOWED_IMAGE_MEDIA_TYPES:
+            raise HTTPException(
+                status_code=400, detail=f"不支持的图片类型: {image.media_type}"
+            )
+        try:
+            raw = base64.b64decode(image.data, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(status_code=400, detail="图片数据不是合法的 base64")
+        if len(raw) > MAX_IMAGE_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"单张图片不能超过 {MAX_IMAGE_BYTES // (1024 * 1024)}MB",
+            )
+        images.append((image.media_type, image.data))
+    return images
 
 
 async def _session_history(session_id: str) -> list[dict]:
@@ -152,9 +199,10 @@ async def send_message_stream(
     """
     user_id = await resolve_user_id(bearer_token(authorization))
     await _get_owned_session(session_id, user_id)
+    images = _validated_images(req)
 
     async def event_generator():
-        stream = agent_service.send_message_stream(session_id, req.message)
+        stream = agent_service.send_message_stream(session_id, req.message, images)
         completed = False
         try:
             async for event in stream:

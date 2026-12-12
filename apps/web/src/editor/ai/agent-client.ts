@@ -106,21 +106,35 @@ export async function openAgentSession({
 	return { sessionId: data.session_id, history: data.history };
 }
 
+/** 随消息附带的图片：base64 正文，不含 data: 前缀。 */
+export interface AgentImageAttachment {
+	mediaType: string;
+	data: string;
+}
+
 /** 返回原始 Response，由调用方消费 SSE 流 */
 export async function sendAgentMessage({
 	sessionId,
 	message,
+	images = [],
 	signal,
 }: {
 	sessionId: string;
 	message: string;
+	images?: AgentImageAttachment[];
 	signal: AbortSignal;
 }): Promise<Response> {
 	const res = await agentFetch({
 		path: `/api/agent/sessions/${sessionId}/messages`,
 		init: {
 			method: "POST",
-			body: JSON.stringify({ message }),
+			body: JSON.stringify({
+				message,
+				images: images.map(({ mediaType, data }) => ({
+					media_type: mediaType,
+					data,
+				})),
+			}),
 			signal,
 		},
 	});

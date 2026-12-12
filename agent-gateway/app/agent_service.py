@@ -13,7 +13,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass, field
 
 from claude_agent_sdk import (
@@ -57,6 +57,31 @@ OPENCUT_MCP_TOOLS = [
 
 class PendingTurnError(RuntimeError):
     pass
+
+
+async def _user_message(
+    session_id: str, message: str, images: Sequence[tuple[str, str]]
+) -> AsyncGenerator[dict, None]:
+    """带图片的用户消息：SDK 的流式输入模式接受 Anthropic content block 列表。
+
+    空文本块会被 API 拒绝，所以只在有文字时才追加 text block（允许只发图片）。
+    """
+    content: list[dict] = []
+    if message.strip():
+        content.append({"type": "text", "text": message})
+    content.extend(
+        {
+            "type": "image",
+            "source": {"type": "base64", "media_type": media_type, "data": data},
+        }
+        for media_type, data in images
+    )
+    yield {
+        "type": "user",
+        "message": {"role": "user", "content": content},
+        "parent_tool_use_id": None,
+        "session_id": session_id,
+    }
 
 
 @dataclass
@@ -222,7 +247,10 @@ class AgentService:
         return session_id
 
     async def send_message_stream(
-        self, session_id: str, message: str
+        self,
+        session_id: str,
+        message: str,
+        images: Sequence[tuple[str, str]] = (),
     ) -> AsyncGenerator[StreamEvent, None]:
         """
         事件类型：
@@ -231,6 +259,7 @@ class AgentService:
         - tool_use: 工具调用 {"tool": "execute_command", "summary": "timeline.split_elements"}
         - result: 完成 {"cost_usd": ..., "turn_number": ..., "interrupted": bool}
         - error: 错误 {"error": "...", "recoverable": bool?}
+        images: [(media_type, base64_data), ...]，随本轮用户消息一起发给模型。
         """
         state = self._sessions.get(session_id)
         if not state:
@@ -314,7 +343,10 @@ class AgentService:
                 state.original_user_messages.append(message)
                 state.change_log.clear()
                 state.turn_open = True
-                await state.client.query(message)
+                if images:
+                    await state.client.query(_user_message(session_id, message, images))
+                else:
+                    await state.client.query(message)
 
                 cost_usd = 0.0
                 while True:

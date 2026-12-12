@@ -118,6 +118,19 @@ function MessageBubble({ message }: { message: AiChatMessage }) {
 						))}
 					</div>
 				)}
+				{message.attachments && message.attachments.length > 0 && (
+					<div className="flex flex-wrap gap-1.5">
+						{message.attachments.map((dataUrl, index) => (
+							<img
+								// 同一气泡内可能粘贴多张相同图片，索引参与 key
+								key={`${message.id}-${index}`}
+								src={dataUrl}
+								alt={`附带的图片 ${index + 1}`}
+								className="max-h-40 rounded border object-contain"
+							/>
+						))}
+					</div>
+				)}
 				{text}
 			</div>
 		);
@@ -288,6 +301,61 @@ function ReferenceChips() {
 	);
 }
 
+function AttachmentPreviews() {
+	const attachments = useAiChatStore((s) => s.attachments);
+	const removeAttachment = useAiChatStore((s) => s.removeAttachment);
+
+	if (attachments.length === 0) return null;
+
+	return (
+		<div className="flex flex-wrap items-center gap-2 pb-2">
+			{attachments.map((attachment) => (
+				<span key={attachment.id} className="relative">
+					{attachment.dataUrl ? (
+						<img
+							src={attachment.dataUrl}
+							alt={attachment.name}
+							className="size-14 rounded border object-cover"
+						/>
+					) : (
+						// 粘贴后立刻占位：读文件期间也能确认粘贴成功
+						<span
+							role="status"
+							aria-label={`正在读取图片 ${attachment.name}`}
+							title={attachment.name}
+							className="bg-muted flex size-14 items-center justify-center rounded border"
+						>
+							<Spinner className="size-4" />
+						</span>
+					)}
+					<button
+						type="button"
+						onClick={() => removeAttachment({ id: attachment.id })}
+						aria-label={`移除图片 ${attachment.name}`}
+						className="bg-background absolute -top-1.5 -right-1.5 rounded-full border p-0.5"
+					>
+						<X className="size-3 opacity-60 hover:opacity-100" />
+					</button>
+				</span>
+			))}
+		</div>
+	);
+}
+
+/** 剪贴板里的图片文件；纯文本粘贴返回空数组，保持浏览器默认行为。 */
+function extractImageFiles(clipboardData: DataTransfer | null): File[] {
+	if (!clipboardData?.items) return [];
+
+	const files: File[] = [];
+	for (const item of clipboardData.items) {
+		if (item.kind !== "file") continue;
+		if (!item.type.startsWith("image/")) continue;
+		const file = item.getAsFile();
+		if (file) files.push(file);
+	}
+	return files;
+}
+
 function InputArea() {
 	const input = useAiChatStore((s) => s.input);
 	const setInput = useAiChatStore((s) => s.setInput);
@@ -296,6 +364,8 @@ function InputArea() {
 	const sending = useAiChatStore((s) => s.sending);
 	const sessionId = useAiChatStore((s) => s.sessionId);
 	const references = useAiChatStore((s) => s.references);
+	const attachments = useAiChatStore((s) => s.attachments);
+	const addAttachments = useAiChatStore((s) => s.addAttachments);
 	const editor = useEditor();
 
 	const sendWithValidation = () => {
@@ -318,10 +388,18 @@ function InputArea() {
 	return (
 		<div className="shrink-0 border-t px-3 pt-2 pb-4">
 			<ReferenceChips />
+			<AttachmentPreviews />
 			<div className="flex items-end gap-2">
 				<Textarea
 					value={input}
 					onChange={(e) => setInput({ value: e.target.value })}
+					onPaste={(e) => {
+						const files = extractImageFiles(e.clipboardData);
+						if (files.length === 0) return;
+						// 图片只作为对话附件，不走编辑器的全局粘贴导入素材
+						e.preventDefault();
+						void addAttachments({ files });
+					}}
 					onKeyDown={(e) => {
 						if (
 							e.key === "Enter" &&
@@ -350,7 +428,11 @@ function InputArea() {
 					<Button
 						size="icon"
 						className="h-9 w-9 shrink-0"
-						disabled={!input.trim() || !sessionId}
+						disabled={
+							(!input.trim() && attachments.length === 0) ||
+							attachments.some((attachment) => !attachment.dataUrl) ||
+							!sessionId
+						}
 						onClick={sendWithValidation}
 						aria-label="发送"
 					>
