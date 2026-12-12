@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { t } from "@/i18n";
 import { useTimelineStore } from "@/timeline/timeline-store";
+import { timelineViewport } from "@/timeline/viewport-store";
 import { useActionHandler } from "@/actions/use-action-handler";
 import { useEditor } from "@/editor/use-editor";
 import { useElementSelection } from "@/timeline/hooks/element/use-element-selection";
@@ -207,6 +208,9 @@ export function useEditorActions() {
 		"goto-start",
 		() => {
 			editor.playback.seek({ time: ZERO_MEDIA_TIME });
+			// Time 0 sits at pixel 0, so a scrolled viewport would leave the
+			// playhead off-screen and the jump would look like a no-op.
+			timelineViewport.scrollToLeft({ left: 0 });
 		},
 		undefined,
 	);

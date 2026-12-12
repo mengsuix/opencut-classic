@@ -6,6 +6,7 @@ export const timeline = {
 	"timeline.rangeMark": "框选时间范围（供 AI 引用）",
 	"timeline.timelinePlayhead": "时间轴播放头",
 	"timeline.dragPlayhead": "拖动播放头",
+	"timeline.locatePlayhead": "定位播放头",
 	"timeline.seekOnTrack": "在轨道 {index}（{name}）定位播放头",
 	"timeline.selectKeyframe": "选择关键帧",
 	"timeline.leftResizeHandle": "左侧调整手柄",

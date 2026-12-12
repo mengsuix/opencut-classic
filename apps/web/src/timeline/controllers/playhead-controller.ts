@@ -210,6 +210,21 @@ export class PlayheadController {
 		if (!this.config.getIsPlaying() || this.session.kind === "scrubbing")
 			return;
 
+		this.scrollPlayheadIntoView(time);
+	}
+
+	/**
+	 * Brings a playhead that sits outside the visible window back into view,
+	 * centered. No-op while it is already visible, so an explicit "locate"
+	 * request never yanks a viewport the user is already reading.
+	 */
+	revealPlayhead(time: MediaTime): void {
+		this.scrollPlayheadIntoView(time);
+	}
+
+	// --- Private ---
+
+	private scrollPlayheadIntoView(time: MediaTime): void {
 		const rulerViewport = this.config.getRulerScrollEl();
 		const tracksViewport = this.config.getTracksScrollEl();
 		if (!rulerViewport || !tracksViewport) return;
@@ -234,8 +249,6 @@ export class PlayheadController {
 			rulerViewport.scrollLeft = tracksViewport.scrollLeft = desiredScroll;
 		}
 	}
-
-	// --- Private ---
 
 	private activate(): void {
 		window.addEventListener("mousemove", this.handleMouseMove);

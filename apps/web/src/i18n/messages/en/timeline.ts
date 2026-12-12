@@ -6,6 +6,7 @@ export const timeline = {
 	"timeline.rangeMark": "Mark a time range (for AI)",
 	"timeline.timelinePlayhead": "Timeline playhead",
 	"timeline.dragPlayhead": "Drag playhead",
+	"timeline.locatePlayhead": "Locate playhead",
 	"timeline.seekOnTrack": "Position playhead on track {index} ({name})",
 	"timeline.selectKeyframe": "Select keyframe",
 	"timeline.leftResizeHandle": "Left resize handle",

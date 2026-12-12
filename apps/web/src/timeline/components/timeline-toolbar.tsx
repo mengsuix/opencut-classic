@@ -57,6 +57,7 @@ import {
 	Clock01Icon,
 	PlusSignIcon,
 	PreviousIcon,
+	FocusPointIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { OcRippleIcon } from "@/components/icons";
@@ -80,11 +81,13 @@ export const TimelineToolbar = memo(function TimelineToolbar({
 	minZoom,
 	setZoomLevel,
 	onAddTrack,
+	onLocatePlayhead,
 }: {
 	zoomLevel: number;
 	minZoom: number;
 	setZoomLevel: ({ zoom }: { zoom: number }) => void;
 	onAddTrack: (type: AddableTrackType) => void;
+	onLocatePlayhead: () => void;
 }) {
 	const handleZoom = ({ direction }: { direction: "in" | "out" }) => {
 		const newZoomLevel =
@@ -97,7 +100,10 @@ export const TimelineToolbar = memo(function TimelineToolbar({
 	return (
 		<ScrollArea className="scrollbar-hidden">
 			<div className="flex h-10 items-center justify-between border-b px-2 py-1">
-				<ToolbarLeftSection onAddTrack={onAddTrack} />
+				<ToolbarLeftSection
+					onAddTrack={onAddTrack}
+					onLocatePlayhead={onLocatePlayhead}
+				/>
 
 				<SceneSelector />
 
@@ -116,8 +122,10 @@ export const TimelineToolbar = memo(function TimelineToolbar({
 // the toolbar for the slider) doesn't re-render dozens of tooltip/popover roots.
 const ToolbarLeftSection = memo(function ToolbarLeftSection({
 	onAddTrack,
+	onLocatePlayhead,
 }: {
 	onAddTrack: (type: AddableTrackType) => void;
+	onLocatePlayhead: () => void;
 }) {
 	const t = useT();
 	const editor = useEditor();
@@ -198,6 +206,15 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 					icon={<HugeiconsIcon icon={PreviousIcon} />}
 					tooltip={t("shell.actionGotoStart")}
 					onClick={({ event }) => handleAction({ action: "goto-start", event })}
+				/>
+
+				<ToolbarButton
+					icon={<HugeiconsIcon icon={FocusPointIcon} />}
+					tooltip={t("timeline.locatePlayhead")}
+					onClick={({ event }) => {
+						event.stopPropagation();
+						onLocatePlayhead();
+					}}
 				/>
 
 				<div className="bg-border mx-1 h-6 w-px" />

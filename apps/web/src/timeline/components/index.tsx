@@ -546,6 +546,7 @@ export function Timeline() {
 		handlePlayheadMouseDown,
 		handleRulerMouseDown: handlePlayheadRulerMouseDown,
 		getLastMouseClientX: getPlayheadLastMouseClientX,
+		revealPlayhead,
 	} = useTimelinePlayhead({
 		zoomLevel,
 		rulerRef,
@@ -709,6 +710,7 @@ export function Timeline() {
 				minZoom={minZoomLevel}
 				setZoomLevel={handleToolbarZoomChange}
 				onAddTrack={handleAddTrack}
+				onLocatePlayhead={revealPlayhead}
 			/>
 			<PlayheadScrubAutoScroll
 				getMouseClientX={getPlayheadLastMouseClientX}

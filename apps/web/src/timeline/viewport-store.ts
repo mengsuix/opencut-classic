@@ -113,6 +113,18 @@ class TimelineViewportStore {
 		return this.viewport;
 	}
 
+	/**
+	 * Scrolls the bound element to an absolute horizontal offset. The scroll
+	 * event keeps the ruler follower and the persisted view state in sync;
+	 * `readNow` repositions imperative subscribers in the same tick.
+	 */
+	scrollToLeft({ left }: { left: number }): void {
+		const element = this.element;
+		if (!element) return;
+		element.scrollLeft = left;
+		this.readNow();
+	}
+
 	/** Bucket-aligned viewport, stable across small scroll deltas. */
 	get quantizedViewport(): TimelineViewport {
 		return this.quantized;

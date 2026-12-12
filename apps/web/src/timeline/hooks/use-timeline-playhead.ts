@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { useEditor } from "@/editor/use-editor";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useShiftKey } from "@/hooks/use-shift-key";
@@ -94,10 +94,18 @@ export function useTimelinePlayhead({
 
 	useEffect(() => () => ctrl.destroy(), [ctrl]);
 
+	// Stable identity: the toolbar's left section is memoized, and a fresh
+	// callback every render would re-render it on every timeline render.
+	const revealPlayhead = useCallback(
+		() => ctrl.revealPlayhead(editor.playback.getCurrentTime()),
+		[ctrl, editor.playback],
+	);
+
 	return {
 		handlePlayheadMouseDown: ctrl.onPlayheadMouseDown,
 		handleRulerMouseDown: ctrl.onRulerMouseDown,
 		getLastMouseClientX: ctrl.getLastMouseClientX,
+		revealPlayhead,
 	};
 }
 
