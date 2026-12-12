@@ -657,7 +657,10 @@ function ElementInner({
 								/>
 							</div>
 						</div>
-						<ElementAttachmentHints element={visibleElement} />
+						<ElementAttachmentHints
+							element={visibleElement}
+							elementHeightPx={baseTrackHeight}
+						/>
 						{expandedContent}
 					</button>
 					{(track.locked || (canTrackBeHidden(track) && track.hidden)) && (
@@ -1242,33 +1245,32 @@ function hasActiveTransition({ element }: { element: TimelineElementType }) {
 	);
 }
 
-/** Chips per column: row 1 belongs to the name badge, rows 2 and 3 to chips. */
-const ATTACHMENT_CHIPS_PER_COLUMN = 2;
 /** Height of the name badge row (`h-5`), reserved so chips never take row 1. */
 const ATTACHMENT_NAME_ROW_PX = 20;
-/** Chip height: `text-xs` line height with no vertical padding. */
+/** Chip row height: `text-xs` line height with no vertical padding. */
 const ATTACHMENT_CHIP_ROW_PX = 16;
+/** Gap between rows. */
+const ATTACHMENT_ROW_GAP_PX = 4;
 
 /**
  * Read-only chips naming what is attached to this element: clip effects and
  * the transition driven by its `transition.*` params. Removal lives in the
  * context menu, so these stay display-only.
  *
- * Laid out as fixed columns of two chips each over a four-track grid: row 1 is
- * reserved for the name badge, the first chip of every column always sits on
- * row 2 and the second on row 3. A column holding a single chip keeps it on
- * row 2 rather than centring it, so rows line up across columns. The third
- * chip starts a new column on the right.
- *
- * The trailing zero-height track makes `content-between` split the leftover
- * height into three equal gaps — below the name badge, between the two chips,
- * and below the last chip — so all three are evenly spaced instead of the last
- * chip sitting flush against the element's bottom edge.
+ * Rows are fixed height and content follows the row index: row 1 always
+ * belongs to the name badge and is left empty, chips fill rows 2, 3, 4... in
+ * order. How many rows a column gets is derived from the element's height, so
+ * a taller track fits more chips per column and a shorter one fewer; whatever
+ * does not fit starts a new column on the right. A column's rows line up with
+ * every other column's, and a short last column simply leaves its lower rows
+ * empty rather than drifting towards the middle.
  */
 function ElementAttachmentHints({
 	element,
+	elementHeightPx,
 }: {
 	element: TimelineElementType;
+	elementHeightPx: number;
 }) {
 	const t = useT();
 	const attachments = getElementAttachments({ element });
@@ -1299,9 +1301,18 @@ function ElementAttachmentHints({
 		});
 	}
 
+	const availableHeight = elementHeightPx - ATTACHMENT_NAME_ROW_PX;
+	const rowsPerColumn = Math.max(
+		1,
+		Math.floor(
+			(availableHeight + ATTACHMENT_ROW_GAP_PX) /
+				(ATTACHMENT_CHIP_ROW_PX + ATTACHMENT_ROW_GAP_PX),
+		),
+	);
+
 	const columns: (typeof chips)[] = [];
-	for (let i = 0; i < chips.length; i += ATTACHMENT_CHIPS_PER_COLUMN) {
-		columns.push(chips.slice(i, i + ATTACHMENT_CHIPS_PER_COLUMN));
+	for (let i = 0; i < chips.length; i += rowsPerColumn) {
+		columns.push(chips.slice(i, i + rowsPerColumn));
 	}
 
 	return (
@@ -1309,9 +1320,10 @@ function ElementAttachmentHints({
 			{columns.map((column) => (
 				<div
 					key={column[0].key}
-					className="grid min-w-0 content-between"
+					className="grid min-w-0 content-start"
 					style={{
-						gridTemplateRows: `${ATTACHMENT_NAME_ROW_PX}px ${ATTACHMENT_CHIP_ROW_PX}px ${ATTACHMENT_CHIP_ROW_PX}px 0px`,
+						gridTemplateRows: `${ATTACHMENT_NAME_ROW_PX}px repeat(${rowsPerColumn}, ${ATTACHMENT_CHIP_ROW_PX}px)`,
+						rowGap: `${ATTACHMENT_ROW_GAP_PX}px`,
 					}}
 				>
 					<span aria-hidden />
