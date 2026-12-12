@@ -53,6 +53,7 @@ export const timeline = {
 	"timeline.expandKeyframes": "Expand keyframes",
 	"timeline.collapseKeyframes": "Collapse keyframes",
 	"timeline.revealMedia": "Reveal media",
+	"timeline.removeTransition": "Remove transition",
 	"timeline.extractAudio": "Extract audio",
 	"timeline.recoverAudio": "Recover audio",
 	"timeline.errSourceAudioSelectVideo":

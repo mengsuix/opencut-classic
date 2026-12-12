@@ -51,6 +51,7 @@ export const timeline = {
 	"timeline.expandKeyframes": "展开关键帧",
 	"timeline.collapseKeyframes": "收起关键帧",
 	"timeline.revealMedia": "在素材面板中显示",
+	"timeline.removeTransition": "移除转场",
 	"timeline.extractAudio": "提取音频",
 	"timeline.recoverAudio": "恢复音频",
 	"timeline.errSourceAudioSelectVideo": "选择一个视频片段以提取音频",

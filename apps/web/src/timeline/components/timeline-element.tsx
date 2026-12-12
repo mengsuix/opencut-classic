@@ -19,11 +19,15 @@ import {
 	canElementHaveAudio,
 	canElementBeHidden,
 	canTrackBeHidden,
-	hasElementEffects,
 	hasMediaId,
+	isVisualElement,
 	timelineTimeToPixels,
 	timelineTimeToSnappedPixels,
 } from "@/timeline";
+import {
+	buildTransitionFromParams,
+	isActiveTransition,
+} from "@/timeline/transition";
 import { getTrackHeight } from "./track-layout";
 import { getTimelineElementClassName, TIMELINE_TRACK_THEME } from "./theme";
 import {
@@ -78,6 +82,7 @@ import {
 	LockIcon,
 	KeyframeIcon,
 	MagicWand05Icon,
+	TransitionLeftIcon,
 	HtmlFiveIcon,
 	CodeIcon,
 	TextIcon,
@@ -92,7 +97,6 @@ import { uppercase } from "@/utils/string";
 import { memo, useMemo, type ComponentProps, type ReactNode } from "react";
 import type { SelectedKeyframeRef, ElementKeyframe } from "@/animation/types";
 import { cn } from "@/utils/ui";
-import { usePropertiesStore } from "@/components/editor/panels/properties/stores/properties-store";
 import { getTrackTypeForElementType } from "@/timeline/placement/compatibility";
 import { useTimelineStore } from "@/timeline/timeline-store";
 import { KEYFRAME_LANE_HEIGHT_PX } from "./layout";
@@ -526,6 +530,11 @@ export const TimelineElement = memo(function TimelineElement({
 							</ContextMenuItem>
 						</>
 					)}
+					<AttachmentMenuItems
+						element={element}
+						trackId={track.id}
+						disabled={track.locked ?? false}
+					/>
 					<ContextMenuSeparator />
 					<DeleteMenuItem
 						isMultipleSelected={selectedElements.length > 1}
@@ -648,6 +657,7 @@ function ElementInner({
 								/>
 							</div>
 						</div>
+						<ElementAttachmentHints element={visibleElement} />
 						{expandedContent}
 					</button>
 					{(track.locked || (canTrackBeHidden(track) && track.hidden)) && (
@@ -1194,36 +1204,137 @@ function AudioElementContent({
 	);
 }
 
-function EffectsButton({
-	element,
-	track,
-}: {
-	element: VideoElement | ImageElement;
-	track: TimelineTrack;
-}) {
-	const editor = useEditor();
-	const setActiveTab = usePropertiesStore((s) => s.setActiveTab);
+const TRANSITION_LABEL_KEYS = {
+	none: "properties.transitionNone",
+	fade: "properties.transitionFade",
+	black: "properties.transitionBlack",
+	zoom: "properties.transitionZoom",
+	"slide-left": "properties.transitionSlideLeft",
+	"slide-right": "properties.transitionSlideRight",
+	custom: "properties.transitionType",
+} as const;
 
-	const handleClick = (event: React.MouseEvent) => {
-		event.stopPropagation();
-		editor.selection.setSelectedElements({
-			elements: [{ trackId: track.id, elementId: element.id }],
+function getEffectDisplayName({ effectType }: { effectType: string }): string {
+	return effectsRegistry.has(effectType)
+		? effectsRegistry.get(effectType).name
+		: effectType;
+}
+
+/** Effects and transitions attached to an element, for display only. */
+function getElementAttachments({
+	element,
+}: {
+	element: TimelineElementType;
+}): { effectName: string; effectId: string; enabled: boolean }[] {
+	if (!isVisualElement(element)) {
+		return [];
+	}
+	return (element.effects ?? []).map((effect) => ({
+		effectId: effect.id,
+		effectName: getEffectDisplayName({ effectType: effect.type }),
+		enabled: effect.enabled,
+	}));
+}
+
+function hasActiveTransition({ element }: { element: TimelineElementType }) {
+	return isActiveTransition(
+		buildTransitionFromParams({ params: element.params }),
+	);
+}
+
+/** Chips per column: row 1 belongs to the name badge, rows 2 and 3 to chips. */
+const ATTACHMENT_CHIPS_PER_COLUMN = 2;
+/** Height of the name badge row (`h-5`), reserved so chips never take row 1. */
+const ATTACHMENT_NAME_ROW_PX = 20;
+/** Chip height: `text-xs` line height with no vertical padding. */
+const ATTACHMENT_CHIP_ROW_PX = 16;
+
+/**
+ * Read-only chips naming what is attached to this element: clip effects and
+ * the transition driven by its `transition.*` params. Removal lives in the
+ * context menu, so these stay display-only.
+ *
+ * Laid out as fixed columns of two chips each over a four-track grid: row 1 is
+ * reserved for the name badge, the first chip of every column always sits on
+ * row 2 and the second on row 3. A column holding a single chip keeps it on
+ * row 2 rather than centring it, so rows line up across columns. The third
+ * chip starts a new column on the right.
+ *
+ * The trailing zero-height track makes `content-between` split the leftover
+ * height into three equal gaps — below the name badge, between the two chips,
+ * and below the last chip — so all three are evenly spaced instead of the last
+ * chip sitting flush against the element's bottom edge.
+ */
+function ElementAttachmentHints({
+	element,
+}: {
+	element: TimelineElementType;
+}) {
+	const t = useT();
+	const attachments = getElementAttachments({ element });
+	const transition = buildTransitionFromParams({ params: element.params });
+	const showTransition = isActiveTransition(transition);
+
+	if (attachments.length === 0 && !showTransition) {
+		return null;
+	}
+
+	const chips: {
+		key: string;
+		icon: IconSvgElement;
+		label: string;
+		dimmed: boolean;
+	}[] = attachments.map((attachment) => ({
+		key: attachment.effectId,
+		icon: MagicWand05Icon,
+		label: attachment.effectName,
+		dimmed: !attachment.enabled,
+	}));
+	if (showTransition) {
+		chips.push({
+			key: "transition",
+			icon: TransitionLeftIcon,
+			label: t(TRANSITION_LABEL_KEYS[transition.type]),
+			dimmed: false,
 		});
-		setActiveTab({ elementType: element.type, tabId: "effects" });
-	};
+	}
+
+	const columns: (typeof chips)[] = [];
+	for (let i = 0; i < chips.length; i += ATTACHMENT_CHIPS_PER_COLUMN) {
+		columns.push(chips.slice(i, i + ATTACHMENT_CHIPS_PER_COLUMN));
+	}
 
 	return (
-		// Not a <button>: it renders inside the element's outer <button>, and
-		// nested buttons are invalid HTML (hydration error).
-		<span
-			role="button"
-			tabIndex={-1}
-			className="flex shrink-0 justify-center text-white cursor-pointer"
-			onMouseDown={(event) => event.stopPropagation()}
-			onClick={handleClick}
-		>
-			<HugeiconsIcon icon={MagicWand05Icon} size={12} />
-		</span>
+		<div className="pointer-events-none absolute top-0 bottom-0 left-2 flex items-stretch gap-x-1.5">
+			{columns.map((column) => (
+				<div
+					key={column[0].key}
+					className="grid min-w-0 content-between"
+					style={{
+						gridTemplateRows: `${ATTACHMENT_NAME_ROW_PX}px ${ATTACHMENT_CHIP_ROW_PX}px ${ATTACHMENT_CHIP_ROW_PX}px 0px`,
+					}}
+				>
+					<span aria-hidden />
+					{column.map((chip) => (
+						<span
+							key={chip.key}
+							className={cn(
+								"flex h-4 max-w-full min-w-0 items-center gap-1 self-start rounded-sm bg-black/55 px-1.5",
+								chip.dimmed && "opacity-50",
+							)}
+						>
+							<HugeiconsIcon
+								icon={chip.icon}
+								className="size-3 shrink-0 text-white"
+							/>
+							<span className="truncate text-xs text-white">
+								{chip.label}
+							</span>
+						</span>
+					))}
+				</div>
+			))}
+		</div>
 	);
 }
 
@@ -1263,11 +1374,6 @@ function TiledMediaContent({
 			<MediaElementHeader
 				type={element.type}
 				name={mediaAsset?.name ?? element.name}
-				leading={
-					hasElementEffects({ element }) ? (
-						<EffectsButton element={element} track={track} />
-					) : null
-				}
 			/>
 		</>
 	);
@@ -1400,19 +1506,16 @@ function StaticMediaContent({
 function MediaElementHeader({
 	type,
 	name,
-	leading,
 }: {
 	type: ElementType;
 	name?: string | null;
-	leading?: ReactNode;
 }) {
-	if (!name && !leading) {
+	if (!name) {
 		return null;
 	}
 
 	return (
 		<div className="absolute top-0 left-0 flex h-5 w-full items-center gap-1 pl-2">
-			{leading}
 			{name && <ElementNameBadge type={type} name={name} />}
 		</div>
 	);
@@ -1601,6 +1704,71 @@ function RippleDeleteMenuItem({
 				? `${t("timeline.rippleDelete")} (${selectedCount})`
 				: t("timeline.rippleDelete")}
 		</ContextMenuItem>
+	);
+}
+
+/**
+ * Removal entries for what is attached to this element: one per clip effect
+ * plus the transition, mirroring the read-only hints on the element header.
+ */
+function AttachmentMenuItems({
+	element,
+	trackId,
+	disabled,
+}: {
+	element: TimelineElementType;
+	trackId: string;
+	disabled?: boolean;
+}) {
+	const t = useT();
+	const editor = useEditor();
+	const attachments = getElementAttachments({ element });
+	const showTransition = hasActiveTransition({ element });
+
+	if (attachments.length === 0 && !showTransition) {
+		return null;
+	}
+
+	return (
+		<>
+			{attachments.map((attachment) => (
+				<ContextMenuItem
+					key={attachment.effectId}
+					icon={<HugeiconsIcon icon={MagicWand05Icon} />}
+					disabled={disabled}
+					onClick={(event: React.MouseEvent) => {
+						event.stopPropagation();
+						editor.timeline.removeClipEffect({
+							trackId,
+							elementId: element.id,
+							effectId: attachment.effectId,
+						});
+					}}
+				>
+					{t("properties.removeEffect", { name: attachment.effectName })}
+				</ContextMenuItem>
+			))}
+			{showTransition && (
+				<ContextMenuItem
+					icon={<HugeiconsIcon icon={MagicWand05Icon} />}
+					disabled={disabled}
+					onClick={(event: React.MouseEvent) => {
+						event.stopPropagation();
+						editor.timeline.updateElements({
+							updates: [
+								{
+									trackId,
+									elementId: element.id,
+									patch: { params: { "transition.type": "none" } },
+								},
+							],
+						});
+					}}
+				>
+					{t("timeline.removeTransition")}
+				</ContextMenuItem>
+			)}
+		</>
 	);
 }
 
