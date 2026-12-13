@@ -46,4 +46,8 @@ export const toasts = {
 	"toasts.storageDialogBody2": "允许 OpenCut 保护它们吗？",
 	"toasts.storageDialogNotNow": "暂不",
 	"toasts.storageDialogAllow": "允许",
+	"toasts.sourceAudioExtracted": "已提取音频到新轨道",
+	"toasts.sourceAudioRecovered":
+		"已恢复视频原声；分离出的音频片段若仍在轨道上会叠音，不需要可手动删除",
+	"toasts.sourceAudioActionFailed": "音频操作未生效，请重试",
 } as const;

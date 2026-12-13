@@ -22,7 +22,7 @@ import { useKeyframeSelection } from "@/timeline/hooks/element/use-keyframe-sele
 import { getElementsAtTime, hasMediaId } from "@/timeline";
 import { cancelInteraction } from "@/editor/cancel-interaction";
 import { invokeAction } from "@/actions";
-import { canToggleSourceAudio } from "@/timeline/audio-separation";
+import { canToggleSourceAudio, isSourceAudioSeparated } from "@/timeline/audio-separation";
 import {
 	activateScope,
 	clearActiveScope,
@@ -376,10 +376,40 @@ export function useEditorActions() {
 				return;
 			}
 
+			const wasSeparated = isSourceAudioSeparated({
+				element: selectedElement.element,
+			});
+
 			editor.timeline.toggleSourceAudioSeparation({
 				trackId: selectedElement.track.id,
 				elementId: selectedElement.element.id,
 			});
+
+			// 命令可能静默失败（元素时长为 0、音频轨放置失败），状态没变就不能报成功
+			const tracks = editor.scenes.getActiveScene().tracks;
+			const updatedElement = [
+				...tracks.overlay,
+				tracks.main,
+				...tracks.audio,
+			]
+				.find((track) => track.id === selectedElement.track.id)
+				?.elements.find(
+					(element) => element.id === selectedElement.element.id,
+				);
+			if (
+				!updatedElement ||
+				updatedElement.type !== "video" ||
+				isSourceAudioSeparated({ element: updatedElement }) === wasSeparated
+			) {
+				toast.error(t("toasts.sourceAudioActionFailed"));
+				return;
+			}
+
+			if (wasSeparated) {
+				toast.warning(t("toasts.sourceAudioRecovered"));
+				return;
+			}
+			toast.success(t("toasts.sourceAudioExtracted"));
 		},
 		undefined,
 	);

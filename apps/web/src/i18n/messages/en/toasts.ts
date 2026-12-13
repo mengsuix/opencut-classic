@@ -46,4 +46,8 @@ export const toasts = {
 	"toasts.storageDialogBody2": "Allow OpenCut to protect them?",
 	"toasts.storageDialogNotNow": "Not now",
 	"toasts.storageDialogAllow": "Allow",
+	"toasts.sourceAudioExtracted": "Audio extracted to a new track",
+	"toasts.sourceAudioRecovered":
+		"Video audio restored. If the separated audio clip is still on the timeline it will double up — delete it if you don't need it.",
+	"toasts.sourceAudioActionFailed": "The audio action had no effect. Please try again.",
 };
