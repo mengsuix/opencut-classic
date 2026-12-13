@@ -37,6 +37,8 @@ COMMAND_TIMEOUTS: dict[str, float] = {
     "media.import": 600,
     "fx.place": 600,
     "export.start": 1800,
+    # 在线配乐生成：WaveSpeed 轮询上限 600s，再加浏览器下载与入库
+    "music.generate": 900,
     # 批量抽帧逐帧离屏渲染，24 帧在复杂工程上可能超过默认 120s
     "preview.capture_sequence": 300,
     # 视频素材离线抽帧，长 GOP 的 4K 素材多次 seek 解码可能较慢
@@ -1117,6 +1119,23 @@ def build_editor_mcp_server(
             return _error(f"评委调用失败: {type(e).__name__}: {e}")
         return _text({"pass": passed, "verdict": verdict})
 
+    @tool(
+        "music_skill",
+        "配乐生成（music.generate）的 prompt 写作规范与示例。用户要配乐/背景音乐，或你要把一句"
+        "模糊需求完善成可用的配乐要求时，先读本工具再写 prompt。固定纯器乐，不接受歌词与人声。"
+        "生成前必须先向用户展示完整参数并取得明确确认，未确认不得调用 music.generate。",
+        {},
+    )
+    async def music_skill_tool(args):
+        skill_path = (
+            Path(__file__).resolve().parent / "skills" / "music-generation" / "SKILL.md"
+        )
+        try:
+            content = skill_path.read_text(encoding="utf-8")
+        except OSError as e:
+            return _error(f"配乐 skill 读取失败: {e}")
+        return {"content": [{"type": "text", "text": content}]}
+
     return create_sdk_mcp_server(
         name="opencut",
         version="1.0.0",
@@ -1133,6 +1152,7 @@ def build_editor_mcp_server(
             add_media_tool,
             preview_html_tool,
             fx_components_tool,
+            music_skill_tool,
         ],
     )
 

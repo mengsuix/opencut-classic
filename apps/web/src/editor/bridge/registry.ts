@@ -47,6 +47,7 @@ import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
 import { buildScene } from "@/services/renderer/scene-builder";
 import type { AnyBaseNode } from "@/services/renderer/nodes/base-node";
 import { videoCache } from "@/services/video-cache/service";
+import { generateMusicToTimeline } from "@/services/music/service";
 import { getCachedFontAtlas, loadFontAtlas, whenFontsSettled } from "@/fonts/google-fonts";
 import { SYSTEM_FONTS } from "@/fonts/system-fonts";
 import {
@@ -2889,6 +2890,27 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			}
 			return { assets: imported };
 		},
+	},
+
+	"music.generate": {
+		description:
+			"Generate an instrumental background music track from a text brief with the online WaveSpeed ACE Music v1 Flash model, import it into the media library and insert it on an audio track at the playhead. Always instrumental (no lyrics, no vocals). Costs about $0.05 per started minute and takes 1-5 minutes. Read the music_skill tool before writing the brief.",
+		args: {
+			prompt:
+				"string (music brief, max 1000 chars, Chinese or English; see music_skill)",
+			duration: "number? (seconds, 10-600, default 60)",
+			name: "string? (asset name, default '配乐 HHMMSS')",
+		},
+		run: async ({ editor, args }) =>
+			generateMusicToTimeline({
+				prompt: requireString(args.prompt, "prompt"),
+				duration: typeof args.duration === "number" ? args.duration : 60,
+				name:
+					typeof args.name === "string" && args.name
+						? args.name
+						: `配乐 ${new Date().toISOString().slice(11, 19).replace(/:/g, "")}`,
+				editor,
+			}),
 	},
 
 	"export.start": {

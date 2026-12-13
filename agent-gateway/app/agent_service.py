@@ -52,6 +52,7 @@ OPENCUT_MCP_TOOLS = [
     "mcp__opencut__add_media",
     "mcp__opencut__preview_html",
     "mcp__opencut__fx_components",
+    "mcp__opencut__music_skill",
 ]
 
 

@@ -34,27 +34,27 @@ const STYLE_PRESETS: StylePreset[] = [
 	{
 		id: "upbeat",
 		labelKey: "assets.musicStyleUpbeat",
-		prompt: "Upbeat and bright, light percussion, plucky guitar, 120 BPM",
+		prompt: "轻快明亮，轻打击乐，拨弦吉他，120 BPM",
 	},
 	{
 		id: "relaxed",
 		labelKey: "assets.musicStyleRelaxed",
-		prompt: "Relaxed lo-fi, soft electric piano, warm bass, 80 BPM",
+		prompt: "轻松舒缓的 lo-fi，柔和电钢琴，温暖贝斯，80 BPM",
 	},
 	{
 		id: "epic",
 		labelKey: "assets.musicStyleEpic",
-		prompt: "Epic cinematic, strings and brass, steady build, 90 BPM",
+		prompt: "史诗电影感，弦乐与铜管，层层推进，90 BPM",
 	},
 	{
 		id: "tech",
 		labelKey: "assets.musicStyleTech",
-		prompt: "Modern tech, clean synth arpeggios, tight drums, 110 BPM",
+		prompt: "现代科技感，干净的合成器琶音，利落鼓点，110 BPM",
 	},
 	{
 		id: "suspense",
 		labelKey: "assets.musicStyleSuspense",
-		prompt: "Suspenseful, low drones, ticking pulse, 70 BPM",
+		prompt: "悬疑紧张，低沉持续音，滴答脉冲，70 BPM",
 	},
 ];
 

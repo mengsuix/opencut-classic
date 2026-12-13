@@ -31,6 +31,14 @@ export interface GenerateMusicInput {
 	prompt: string;
 	duration: number;
 	name: string;
+	editor?: EditorCore;
+}
+
+export interface GeneratedMusic {
+	assetId: string;
+	name: string;
+	duration: number | undefined;
+	trackId: string | null;
 }
 
 /**
@@ -41,7 +49,8 @@ export async function generateMusicToTimeline({
 	prompt,
 	duration,
 	name,
-}: GenerateMusicInput): Promise<void> {
+	editor = EditorCore.getInstance(),
+}: GenerateMusicInput): Promise<GeneratedMusic> {
 	const response = await agentFetch({
 		path: "/api/agent/music",
 		init: {
@@ -65,14 +74,13 @@ export async function generateMusicToTimeline({
 	const [processed] = await processMediaAssets({ files: [file] });
 	if (!processed) throw new Error("配乐文件无法处理");
 
-	const editor = EditorCore.getInstance();
 	const created = await editor.media.addMediaAsset({
 		projectId: editor.project.getActive().metadata.id,
 		asset: processed,
 	});
 	if (!created) throw new Error("配乐入库失败");
 
-	editor.timeline.insertElement({
+	const trackId = editor.timeline.insertElement({
 		placement: { mode: "auto", trackType: "audio" },
 		element: buildElementFromMedia({
 			mediaId: created.id,
@@ -82,4 +90,11 @@ export async function generateMusicToTimeline({
 			startTime: editor.playback.getCurrentTime(),
 		}),
 	});
+
+	return {
+		assetId: created.id,
+		name: created.name,
+		duration: created.duration,
+		trackId,
+	};
 }
