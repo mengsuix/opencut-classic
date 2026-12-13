@@ -94,6 +94,8 @@ export const assets = {
 	"assets.preparingAudio": "Preparing audio...",
 	"assets.generatingCaptions": "Generating captions...",
 	"assets.noCaptionsGenerated": "No captions were generated",
+	"assets.noSpeechDetected":
+		"No speech was detected (the audio may be music-only or silent)",
 	"assets.unexpectedError": "An unexpected error occurred",
 	"assets.readingSubtitleFile": "Reading subtitle file...",
 	"assets.noValidCues":

@@ -50,6 +50,10 @@ export function canToggleSourceAudio(
 	element: TimelineElement,
 	mediaAsset: MediaAudioState | null | undefined,
 ): element is VideoElement {
+	// 素材没有音轨时「恢复音频」同样没有意义：源音频已分离的片段也不该可点
+	if (mediaAsset?.hasAudio === false) {
+		return false;
+	}
 	return (
 		canRecoverSourceAudio(element) || canExtractSourceAudio(element, mediaAsset)
 	);

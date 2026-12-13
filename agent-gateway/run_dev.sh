@@ -6,6 +6,13 @@
 #   4. 可选：DEV_BYPASS_AUTH=true 跳过鉴权（仅本地调试）
 set -e
 cd "$(dirname "$0")"
+# 自动加载部署配置（含 COS / WaveSpeed 密钥）；其中同名变量会覆盖 shell 里已导出的值
+if [ -f ../deploy/env ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . ../deploy/env
+  set +a
+fi
 if [ ! -d .venv ]; then
   python3 -m venv .venv
 fi

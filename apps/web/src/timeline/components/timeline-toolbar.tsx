@@ -506,7 +506,9 @@ function ToolbarButton({
 			onClick={onClick ? (event) => onClick({ event }) : undefined}
 			className={cn(
 				"rounded-sm",
-				disabled ? "cursor-not-allowed opacity-30 grayscale" : "",
+				// Button 基础样式自带 disabled:opacity-50，同特异性下会盖掉普通 opacity 类，
+				// 这里用 disabled 变体 + ! 覆盖，否则禁用态还是 50% 看不出来
+				disabled ? "cursor-not-allowed grayscale disabled:opacity-30!" : "",
 				className,
 			)}
 		>

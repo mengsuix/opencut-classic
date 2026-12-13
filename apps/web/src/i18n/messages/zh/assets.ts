@@ -94,6 +94,7 @@ export const assets = {
 	"assets.preparingAudio": "正在准备音频...",
 	"assets.generatingCaptions": "正在生成字幕...",
 	"assets.noCaptionsGenerated": "未生成任何字幕",
+	"assets.noSpeechDetected": "未识别到语音内容（音频里可能只有音乐或没有声音）",
 	"assets.unexpectedError": "发生意外错误",
 	"assets.readingSubtitleFile": "正在读取字幕文件...",
 	"assets.noValidCues": "字幕文件中未找到有效的字幕条目",

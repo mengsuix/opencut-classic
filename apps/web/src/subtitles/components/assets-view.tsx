@@ -156,6 +156,18 @@ export function Captions() {
 			dispatch({ type: "update_step", step: t("assets.generatingCaptions") });
 			const captionChunks = buildCaptionChunks({ words: result.words });
 
+			if (captionChunks.length === 0) {
+				// 转写成功但一个词都没有：通常是纯音乐或无声，别报成「生成失败」
+				dispatch({
+					type: "fail",
+					error:
+						result.words.length === 0
+							? t("assets.noSpeechDetected")
+							: t("assets.noCaptionsGenerated"),
+				});
+				return;
+			}
+
 			if (!insertCaptions({ captions: captionChunks })) {
 				dispatch({ type: "fail", error: t("assets.noCaptionsGenerated") });
 				return;
