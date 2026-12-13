@@ -65,6 +65,7 @@ import { GraphEditorPopover } from "./graph-editor/popover";
 import { PopoverTrigger } from "@/components/ui/popover";
 import { useGraphEditorController } from "./graph-editor/use-controller";
 import { HistoryPopover } from "./history-popover";
+import { GenerateCaptionsButton } from "@/subtitles/components/generate-captions-button";
 import { useT } from "@/i18n";
 
 export const ADDABLE_TRACK_TYPES = [
@@ -305,6 +306,8 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 						handleAction({ action: "toggle-source-audio", event })
 					}
 				/>
+
+				<GenerateCaptionsButton />
 
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={Copy01Icon} />}

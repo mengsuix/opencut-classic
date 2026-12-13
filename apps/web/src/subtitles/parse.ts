@@ -4,6 +4,12 @@ import { parseSrt } from "./srt";
 import type { ParseSubtitleResult } from "./types";
 export type { ParseSubtitleResult, SubtitleCue } from "./types";
 
+const SUBTITLE_EXTENSIONS = new Set(["srt", "ass"]);
+
+export function isSubtitleFile({ fileName }: { fileName: string }): boolean {
+	return SUBTITLE_EXTENSIONS.has(getFileExtension({ fileName }));
+}
+
 export function parseSubtitleFile({
 	fileName,
 	input,

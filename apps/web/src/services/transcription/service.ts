@@ -3,7 +3,6 @@ import { z } from "zod";
 import { agentFetch } from "@/editor/ai/agent-client";
 import { encodeMonoWavBlob } from "@/transcription/audio";
 import type {
-	TranscriptionLanguage,
 	TranscriptionProgress,
 	TranscriptionResult,
 } from "@/transcription/types";
@@ -60,12 +59,10 @@ class TranscriptionService {
 	async transcribe({
 		audio,
 		projectId,
-		language,
 		onProgress,
 	}: {
 		audio: { samples: Float32Array; sampleRate: number };
 		projectId: string;
-		language?: TranscriptionLanguage;
 		onProgress?: ProgressCallback;
 	}): Promise<TranscriptionResult> {
 		onProgress?.({ status: "uploading" });
@@ -79,10 +76,7 @@ class TranscriptionService {
 			path: "/api/agent/transcribe",
 			init: {
 				method: "POST",
-				body: JSON.stringify({
-					audio_key: audioKey,
-					...(language && language !== "auto" ? { language_code: language } : {}),
-				}),
+				body: JSON.stringify({ audio_key: audioKey }),
 			},
 		});
 		if (!response.ok) throw new Error(await errorDetail(response));

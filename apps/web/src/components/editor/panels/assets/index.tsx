@@ -6,7 +6,6 @@ import {
 	useAssetsPanelStore,
 } from "@/components/editor/panels/assets/assets-panel-store";
 import { TabBar } from "./tabbar";
-import { Captions } from "@/subtitles/components/assets-view";
 import { MediaView } from "./views/assets";
 import { SettingsView } from "./views/settings";
 import { SoundsView } from "@/sounds/components/assets-view";
@@ -24,7 +23,6 @@ export function AssetsPanel() {
 		text: <TextView />,
 		effects: <EffectsView />,
 		transitions: <TransitionsView />,
-		captions: <Captions />,
 		adjustment: <AdjustmentView />,
 		settings: <SettingsView />,
 	};

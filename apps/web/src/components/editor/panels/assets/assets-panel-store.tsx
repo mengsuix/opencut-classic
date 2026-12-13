@@ -3,7 +3,6 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import {
 	ArrowRightDoubleIcon,
-	ClosedCaptionIcon,
 	Folder03Icon,
 	HeadphonesIcon,
 	MagicWand05Icon,
@@ -21,7 +20,6 @@ export const TAB_KEYS = [
 	"sounds",
 	"text",
 	"transitions",
-	"captions",
 	"adjustment",
 	"settings",
 ] as const;
@@ -32,7 +30,6 @@ export const VISIBLE_TAB_KEYS = [
 	"sounds",
 	"text",
 	"transitions",
-	"captions",
 	"settings",
 ] as const satisfies readonly Tab[];
 
@@ -73,12 +70,6 @@ export const tabs = {
 		icon: createHugeiconsIcon({ icon: ArrowRightDoubleIcon }),
 		get label() {
 			return t("assets.tabTransitions");
-		},
-	},
-	captions: {
-		icon: createHugeiconsIcon({ icon: ClosedCaptionIcon }),
-		get label() {
-			return t("assets.tabCaptions");
 		},
 	},
 	adjustment: {

@@ -1,7 +1,3 @@
-import type { LanguageCode } from "./languages";
-
-export type TranscriptionLanguage = LanguageCode | "auto";
-
 /**
  * WaveSpeed scribe-v3 返回的词级条目（时间单位秒）。
  * type 为 "word" 或 "spacing"（英文词间空格），拼接 text 可还原原文。

@@ -33,6 +33,11 @@ import { invokeAction } from "@/actions";
 import { processMediaAssets } from "@/media/processing";
 import { showMediaUploadToast } from "@/media/upload-toast";
 import {
+	isSubtitleFile,
+	parseSubtitleFile,
+} from "@/subtitles/parse";
+import { insertCaptionChunksAsTextTrack } from "@/subtitles/insert";
+import {
 	SelectableItem,
 	SelectableSurface,
 	useSelection,
@@ -91,6 +96,53 @@ export function MediaView() {
 	const [isProcessing, setIsProcessing] = useState(false);
 	const [progress, setProgress] = useState(0);
 
+	const importSubtitleFiles = async ({ files }: { files: File[] }) => {
+		for (const file of files) {
+			try {
+				const result = parseSubtitleFile({
+					fileName: file.name,
+					input: await file.text(),
+				});
+
+				if (result.captions.length === 0) {
+					toast.error(t("assets.noValidCues"));
+					continue;
+				}
+
+				const trackId = insertCaptionChunksAsTextTrack({
+					editor,
+					captions: result.captions,
+				});
+				if (!trackId) {
+					toast.error(t("assets.noCaptionsGenerated"));
+					continue;
+				}
+
+				const warnings = [...result.warnings];
+				if (result.skippedCueCount > 0) {
+					warnings.unshift(
+						t("assets.importSummary", {
+							imported: result.captions.length,
+							skipped: result.skippedCueCount,
+						}),
+					);
+				}
+				if (warnings.length > 0) {
+					toast.warning(warnings.join(" "));
+				} else {
+					toast.success(
+						t("assets.subtitlesImported", { count: result.captions.length }),
+					);
+				}
+			} catch (error) {
+				console.error("Subtitle import failed:", error);
+				toast.error(
+					error instanceof Error ? error.message : t("assets.unexpectedError"),
+				);
+			}
+		}
+	};
+
 	const processFiles = async ({ files }: { files: File[] }) => {
 		if (!files || files.length === 0) return;
 		if (!activeProject) {
@@ -98,14 +150,27 @@ export function MediaView() {
 			return;
 		}
 
+		// 字幕文件不走素材入库，直接解析成字幕文本轨
+		const subtitleFiles = files.filter((file) =>
+			isSubtitleFile({ fileName: file.name }),
+		);
+		const mediaFiles = files.filter(
+			(file) => !isSubtitleFile({ fileName: file.name }),
+		);
+
+		if (subtitleFiles.length > 0) {
+			await importSubtitleFiles({ files: subtitleFiles });
+		}
+		if (mediaFiles.length === 0) return;
+
 		setIsProcessing(true);
 		setProgress(0);
 		try {
 			await showMediaUploadToast({
-				filesCount: files.length,
+				filesCount: mediaFiles.length,
 				promise: async () => {
 					const processedAssets = await processMediaAssets({
-						files,
+						files: mediaFiles,
 						onProgress: (progress: { progress: number }) =>
 							setProgress(progress.progress),
 					});
@@ -131,7 +196,7 @@ export function MediaView() {
 
 	const { isDragOver, dragProps, openFilePicker, fileInputProps } =
 		useFileUpload({
-			accept: `image/*,video/*,audio/*,${FX_FILE_EXTENSION}`,
+			accept: `image/*,video/*,audio/*,${FX_FILE_EXTENSION},.srt,.ass`,
 			multiple: true,
 			onFilesSelected: (files) => processFiles({ files }),
 		});

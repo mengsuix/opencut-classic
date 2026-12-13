@@ -122,7 +122,6 @@ import { planSubtitlePages } from "@/subtitles/plan";
 import type { SubtitleCue } from "@/subtitles/types";
 import { getTextMeasurementContext } from "@/text/measure-element";
 import { resolveTextLayout, type TextLayoutParams } from "@/text/primitives";
-import type { TranscriptionLanguage } from "@/transcription/types";
 import {
 	EXPORT_FORMAT_VALUES,
 	EXPORT_QUALITY_VALUES,
@@ -2781,11 +2780,9 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"subtitles.transcribe": {
 		description:
-			"Transcribe the timeline audio with the online WaveSpeed Scribe v3 model, generate captions and insert them as a new text track. The timeline audio is uploaded to COS first. Returns the new track id and caption count.",
-		args: {
-			language: "BCP-47 code or 'auto'? (default auto)",
-		},
-		run: async ({ editor, args }) => {
+			"Transcribe the timeline audio with the online WaveSpeed Scribe v3 model, generate captions and insert them as a new text track. The timeline audio is uploaded to COS first. Captions come out in the spoken language (no translation). Returns the new track id and caption count.",
+		args: {},
+		run: async ({ editor }) => {
 			const audioBlob = await extractTimelineAudio({
 				tracks: editor.scenes.getActiveScene().tracks,
 				mediaAssets: editor.media.getAssets(),
@@ -2795,14 +2792,9 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				audioBlob,
 				sampleRate: DEFAULT_TRANSCRIPTION_SAMPLE_RATE,
 			});
-			const language =
-				typeof args.language === "string" && args.language !== "auto"
-					? (args.language as TranscriptionLanguage)
-					: undefined;
 			const result = await transcriptionService.transcribe({
 				audio: { samples, sampleRate },
 				projectId: editor.project.getActive().metadata.id,
-				...(language ? { language } : {}),
 			});
 			const captions = buildCaptionChunks({ words: result.words });
 			const trackId = insertCaptionChunksAsTextTrack({ editor, captions });

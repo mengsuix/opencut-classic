@@ -4,7 +4,6 @@ export const assets = {
 	"assets.tabText": "Text",
 	"assets.tabEffects": "Effects",
 	"assets.tabTransitions": "Transitions",
-	"assets.tabCaptions": "Captions",
 	"assets.tabAdjustment": "Adjustment",
 	"assets.tabSettings": "Settings",
 	"assets.transitionSelectHint":
@@ -87,7 +86,6 @@ export const assets = {
 	"assets.defaultText": "Default text",
 	"assets.textPresetSubtitleOutline": "Outline Subtitle",
 	"assets.textPresetSubtitleBox": "Boxed Subtitle",
-	"assets.captionsPanelTitle": "Captions",
 	"assets.uploadingAudio": "Uploading audio...",
 	"assets.transcribing": "Transcribing...",
 	"assets.extractingAudio": "Extracting audio...",
@@ -97,15 +95,13 @@ export const assets = {
 	"assets.noSpeechDetected":
 		"No speech was detected (the audio may be music-only or silent)",
 	"assets.unexpectedError": "An unexpected error occurred",
-	"assets.readingSubtitleFile": "Reading subtitle file...",
 	"assets.noValidCues":
 		"No valid subtitle cues were found in the subtitle file",
-	"assets.importingSubtitles": "Importing subtitles...",
 	"assets.importSummary":
 		"Imported {imported} subtitle cue(s) and skipped {skipped} malformed cue(s).",
-	"assets.generateTranscript": "Generate transcript",
-	"assets.transcribeScopeHint":
-		"Transcribes the audio of the whole timeline, not the selected clip",
+	"assets.subtitlesImported": "Imported {count} subtitle cue(s)",
+	"assets.generateTranscriptHint":
+		"Generate transcript (transcribes the whole timeline audio, not the selected clip)",
 	"assets.unsupportedSubtitleFormat": "Unsupported subtitle format",
 	"assets.assMissingStyles":
 		"Fell back to default subtitle styling for {count} cue(s) that referenced missing ASS styles.",

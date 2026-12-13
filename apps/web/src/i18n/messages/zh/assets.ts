@@ -4,7 +4,6 @@ export const assets = {
 	"assets.tabText": "文本",
 	"assets.tabEffects": "特效",
 	"assets.tabTransitions": "转场",
-	"assets.tabCaptions": "字幕",
 	"assets.tabAdjustment": "调节",
 	"assets.tabSettings": "设置",
 	"assets.transitionSelectHint":
@@ -87,7 +86,6 @@ export const assets = {
 	"assets.defaultText": "默认文本",
 	"assets.textPresetSubtitleOutline": "描边字幕",
 	"assets.textPresetSubtitleBox": "底框字幕",
-	"assets.captionsPanelTitle": "字幕",
 	"assets.uploadingAudio": "正在上传音频...",
 	"assets.transcribing": "正在转写...",
 	"assets.extractingAudio": "正在提取音频...",
@@ -96,14 +94,11 @@ export const assets = {
 	"assets.noCaptionsGenerated": "未生成任何字幕",
 	"assets.noSpeechDetected": "未识别到语音内容（音频里可能只有音乐或没有声音）",
 	"assets.unexpectedError": "发生意外错误",
-	"assets.readingSubtitleFile": "正在读取字幕文件...",
 	"assets.noValidCues": "字幕文件中未找到有效的字幕条目",
-	"assets.importingSubtitles": "正在导入字幕...",
 	"assets.importSummary":
 		"已导入 {imported} 条字幕，跳过 {skipped} 条格式错误的条目。",
-	"assets.generateTranscript": "生成字幕",
-	"assets.transcribeScopeHint":
-		"转写整条时间线的音频，与当前选中的片段无关",
+	"assets.subtitlesImported": "已导入 {count} 条字幕",
+	"assets.generateTranscriptHint": "生成字幕（转写整条时间线的音频，与选中片段无关）",
 	"assets.unsupportedSubtitleFormat": "不支持的字幕格式",
 	"assets.assMissingStyles":
 		"{count} 条字幕引用了缺失的 ASS 样式，已回退到默认字幕样式。",
