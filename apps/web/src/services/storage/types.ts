@@ -21,6 +21,8 @@ export interface MediaAssetData {
 	type: MediaType;
 	size: number;
 	lastModified: number;
+	/** 导入到素材库的时间（毫秒）；存量素材没有该字段，按最早处理。 */
+	importedAt?: number;
 	width?: number;
 	height?: number;
 	duration?: number;

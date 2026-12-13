@@ -1548,7 +1548,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				if (width <= 0 || height <= 0) throw new Error("Media dimensions must be positive");
 				const sourceDuration = processed[0].type === "video" ? toTicks(requireNumber(processed[0].duration, "video duration")) : undefined;
 				if (sourceDuration != null && sourceDuration < duration) throw new Error("Rendered video is shorter than the requested window");
-				asset = { ...processed[0], id: generateUUID() };
+				asset = { ...processed[0], id: generateUUID(), importedAt: Date.now() };
 				await storageService.saveMediaAsset({ projectId, mediaAsset: asset });
 				validateContext();
 				const base = { id: generateUUID(), name, mediaId: asset.id, startTime, duration, trimStart: toTicks(0), trimEnd: toTicks(0), params: {} };

@@ -28,6 +28,7 @@ export const assets = {
 	"assets.typeUnknown": "Unknown",
 	"assets.switchToListView": "Switch to list view",
 	"assets.switchToGridView": "Switch to grid view",
+	"assets.sortImportedAt": "Import time",
 	"assets.sortName": "Name",
 	"assets.sortType": "Type",
 	"assets.sortDuration": "Duration",

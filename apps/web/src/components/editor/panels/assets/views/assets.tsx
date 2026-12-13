@@ -65,6 +65,7 @@ import {
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 
 const SORT_LABEL_KEYS: Record<MediaSortKey, MessageKey> = {
+	importedAt: "assets.sortImportedAt",
 	name: "assets.sortName",
 	type: "assets.sortType",
 	duration: "assets.sortDuration",
@@ -169,6 +170,11 @@ export function MediaView() {
 			let valueB: string | number;
 
 			switch (mediaSortBy) {
+				case "importedAt":
+					// 存量素材没有 importedAt，用文件修改时间兜底，保证顺序确定
+					valueA = a.importedAt ?? a.file.lastModified;
+					valueB = b.importedAt ?? b.file.lastModified;
+					break;
 				case "name":
 					valueA = a.name.toLowerCase();
 					valueB = b.name.toLowerCase();
@@ -651,6 +657,13 @@ function MediaActions({
 							</DropdownMenuTrigger>
 						</TooltipTrigger>
 						<DropdownMenuContent align="end">
+							<SortMenuItem
+								label={t("assets.sortImportedAt")}
+								sortKey="importedAt"
+								currentSortBy={sortBy}
+								currentSortOrder={sortOrder}
+								onSort={onSort}
+							/>
 							<SortMenuItem
 								label={t("assets.sortName")}
 								sortKey="name"

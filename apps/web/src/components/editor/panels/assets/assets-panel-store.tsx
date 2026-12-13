@@ -99,7 +99,7 @@ export const tabs = {
 >;
 
 export type MediaViewMode = "grid" | "list";
-export type MediaSortKey = "name" | "type" | "duration" | "size";
+export type MediaSortKey = "importedAt" | "name" | "type" | "duration" | "size";
 export type MediaSortOrder = "asc" | "desc";
 
 interface AssetsPanelStore {
@@ -132,13 +132,25 @@ export const useAssetsPanelStore = create<AssetsPanelStore>()(
 			clearHighlight: () => set({ highlightMediaId: null }),
 			mediaViewMode: "grid",
 			setMediaViewMode: (mode) => set({ mediaViewMode: mode }),
-			mediaSortBy: "name",
-			mediaSortOrder: "asc",
+			mediaSortBy: "importedAt",
+			mediaSortOrder: "desc",
 			setMediaSort: ({ key, order }) =>
 				set({ mediaSortBy: key, mediaSortOrder: order }),
 		}),
 		{
 			name: "assets-panel",
+			version: 2,
+			// v1 之前默认按名称升序；改为按导入时间倒序，存量偏好一并迁移
+			migrate: (persistedState, version) => {
+				if (version < 2 && persistedState && typeof persistedState === "object") {
+					return {
+						...persistedState,
+						mediaSortBy: "importedAt" as const,
+						mediaSortOrder: "desc" as const,
+					};
+				}
+				return persistedState;
+			},
 			partialize: (state) => ({
 				mediaViewMode: state.mediaViewMode,
 				mediaSortBy: state.mediaSortBy,

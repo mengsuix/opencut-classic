@@ -39,6 +39,7 @@ export class AddMediaAssetCommand extends Command {
 		this.createdAsset = {
 			...this.asset,
 			id: this.assetId,
+			importedAt: this.asset.importedAt ?? Date.now(),
 		};
 
 		editor.media.setAssets({

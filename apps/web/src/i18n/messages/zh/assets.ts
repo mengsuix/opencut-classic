@@ -28,6 +28,7 @@ export const assets = {
 	"assets.typeUnknown": "未知",
 	"assets.switchToListView": "切换到列表视图",
 	"assets.switchToGridView": "切换到网格视图",
+	"assets.sortImportedAt": "导入时间",
 	"assets.sortName": "名称",
 	"assets.sortType": "类型",
 	"assets.sortDuration": "时长",

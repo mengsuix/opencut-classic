@@ -25,6 +25,7 @@ export class MediaManager {
 		const newAsset: MediaAsset = {
 			...asset,
 			id: generateUUID(),
+			importedAt: asset.importedAt ?? Date.now(),
 		};
 
 		this.assets = [...this.assets, newAsset];
