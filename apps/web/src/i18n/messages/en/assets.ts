@@ -103,21 +103,9 @@ export const assets = {
 	"assets.importingSubtitles": "Importing subtitles...",
 	"assets.importSummary":
 		"Imported {imported} subtitle cue(s) and skipped {skipped} malformed cue(s).",
-	"assets.language": "Language",
-	"assets.selectLanguage": "Select a language",
-	"assets.autoDetect": "Auto detect",
 	"assets.generateTranscript": "Generate transcript",
 	"assets.transcribeScopeHint":
 		"Transcribes the audio of the whole timeline, not the selected clip",
-	"assets.langEn": "English",
-	"assets.langEs": "Spanish",
-	"assets.langIt": "Italian",
-	"assets.langFr": "French",
-	"assets.langDe": "German",
-	"assets.langPt": "Portuguese",
-	"assets.langRu": "Russian",
-	"assets.langJa": "Japanese",
-	"assets.langZh": "Chinese",
 	"assets.unsupportedSubtitleFormat": "Unsupported subtitle format",
 	"assets.assMissingStyles":
 		"Fell back to default subtitle styling for {count} cue(s) that referenced missing ASS styles.",

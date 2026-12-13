@@ -1,35 +1,18 @@
 import { Button } from "@/components/ui/button";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/components/ui/select";
-import { useReducer, useRef, useState } from "react";
+import { useReducer, useRef } from "react";
 import { extractTimelineAudio } from "@/media/mediabunny";
 import { useEditor } from "@/editor/use-editor";
 import { TRANSCRIPTION_DIAGNOSTICS_SCOPE } from "@/transcription/diagnostics";
 import { DEFAULT_TRANSCRIPTION_SAMPLE_RATE } from "@/transcription/audio";
-import { TRANSCRIPTION_LANGUAGES } from "@/transcription/supported-languages";
-import type {
-	CaptionChunk,
-	TranscriptionLanguage,
-	TranscriptionProgress,
-} from "@/transcription/types";
+import type { CaptionChunk, TranscriptionProgress } from "@/transcription/types";
 import { transcriptionService } from "@/services/transcription/service";
 import { decodeAudioToFloat32 } from "@/media/audio";
 import { buildCaptionChunks } from "@/transcription/caption";
 import { insertCaptionChunksAsTextTrack } from "@/subtitles/insert";
 import { parseSubtitleFile } from "@/subtitles/parse";
 import { Spinner } from "@/components/ui/spinner";
-import {
-	Section,
-	SectionContent,
-	SectionField,
-	SectionFields,
-} from "@/components/section";
+import { Section, SectionContent } from "@/components/section";
 import { AlertCircleIcon, CloudUploadIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -39,8 +22,7 @@ import {
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { DiagnosticSeverity } from "@/diagnostics/types";
-import { useT, type MessageKey } from "@/i18n";
-import type { LanguageCode } from "@/transcription/languages";
+import { useT } from "@/i18n";
 
 const DIAGNOSTIC_BUTTON_VARIANT: Record<
 	DiagnosticSeverity,
@@ -48,18 +30,6 @@ const DIAGNOSTIC_BUTTON_VARIANT: Record<
 > = {
 	caution: "caution",
 	error: "destructive-foreground",
-};
-
-const LANGUAGE_NAME_KEYS: Record<LanguageCode, MessageKey> = {
-	en: "assets.langEn",
-	es: "assets.langEs",
-	it: "assets.langIt",
-	fr: "assets.langFr",
-	de: "assets.langDe",
-	pt: "assets.langPt",
-	ru: "assets.langRu",
-	ja: "assets.langJa",
-	zh: "assets.langZh",
 };
 
 type ProcessingState =
@@ -99,8 +69,6 @@ function processingReducer(
 
 export function Captions() {
 	const t = useT();
-	const [selectedLanguage, setSelectedLanguage] =
-		useState<TranscriptionLanguage>("auto");
 	const [processing, dispatch] = useReducer(processingReducer, IDLE_STATE);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
@@ -149,7 +117,6 @@ export function Captions() {
 			const result = await transcriptionService.transcribe({
 				audio: { samples, sampleRate },
 				projectId: editor.project.getActive().metadata.id,
-				language: selectedLanguage === "auto" ? undefined : selectedLanguage,
 				onProgress: handleProgress,
 			});
 
@@ -251,19 +218,6 @@ export function Captions() {
 		await handleImportFile({ file });
 	};
 
-	const handleLanguageChange = ({ value }: { value: string }) => {
-		if (value === "auto") {
-			setSelectedLanguage("auto");
-			return;
-		}
-
-		const matchedLanguage = TRANSCRIPTION_LANGUAGES.find(
-			(language) => language.code === value,
-		);
-		if (!matchedLanguage) return;
-		setSelectedLanguage(matchedLanguage.code);
-	};
-
 	const error = processing.status === "idle" ? processing.error : null;
 	const warnings = processing.status === "idle" ? processing.warnings : [];
 
@@ -318,27 +272,6 @@ export function Captions() {
 				className="flex-1"
 			>
 				<SectionContent className="flex flex-col gap-4 h-full pt-1">
-					<SectionFields>
-						<SectionField label={t("assets.language")}>
-							<Select
-								value={selectedLanguage}
-								onValueChange={(value) => handleLanguageChange({ value })}
-							>
-								<SelectTrigger>
-									<SelectValue placeholder={t("assets.selectLanguage")} />
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value="auto">{t("assets.autoDetect")}</SelectItem>
-									{TRANSCRIPTION_LANGUAGES.map((language) => (
-										<SelectItem key={language.code} value={language.code}>
-											{t(LANGUAGE_NAME_KEYS[language.code])}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
-						</SectionField>
-					</SectionFields>
-
 					<p className="text-muted-foreground mt-auto text-xs">
 						{t("assets.transcribeScopeHint")}
 					</p>

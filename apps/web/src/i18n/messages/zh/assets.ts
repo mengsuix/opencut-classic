@@ -101,21 +101,9 @@ export const assets = {
 	"assets.importingSubtitles": "正在导入字幕...",
 	"assets.importSummary":
 		"已导入 {imported} 条字幕，跳过 {skipped} 条格式错误的条目。",
-	"assets.language": "语言",
-	"assets.selectLanguage": "选择语言",
-	"assets.autoDetect": "自动检测",
 	"assets.generateTranscript": "生成字幕",
 	"assets.transcribeScopeHint":
 		"转写整条时间线的音频，与当前选中的片段无关",
-	"assets.langEn": "英语",
-	"assets.langEs": "西班牙语",
-	"assets.langIt": "意大利语",
-	"assets.langFr": "法语",
-	"assets.langDe": "德语",
-	"assets.langPt": "葡萄牙语",
-	"assets.langRu": "俄语",
-	"assets.langJa": "日语",
-	"assets.langZh": "中文",
 	"assets.unsupportedSubtitleFormat": "不支持的字幕格式",
 	"assets.assMissingStyles":
 		"{count} 条字幕引用了缺失的 ASS 样式，已回退到默认字幕样式。",
