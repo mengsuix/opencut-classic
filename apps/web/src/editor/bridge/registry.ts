@@ -103,10 +103,7 @@ import { planSubtitlePages } from "@/subtitles/plan";
 import type { SubtitleCue } from "@/subtitles/types";
 import { getTextMeasurementContext } from "@/text/measure-element";
 import { resolveTextLayout, type TextLayoutParams } from "@/text/primitives";
-import type {
-	TranscriptionLanguage,
-	TranscriptionModelId,
-} from "@/transcription/types";
+import type { TranscriptionLanguage } from "@/transcription/types";
 import type { ExportOptions } from "@/export";
 import { storageService } from "@/services/storage/service";
 import { TEXT_PRESETS, getTextPreset } from "@/text/presets";
@@ -2723,10 +2720,9 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"subtitles.transcribe": {
 		description:
-			"Transcribe the timeline audio with the local Whisper model, generate captions and insert them as a new text track. Long-running: the model downloads on first use. Returns the new track id and caption count.",
+			"Transcribe the timeline audio with the online WaveSpeed Scribe v3 model, generate captions and insert them as a new text track. The timeline audio is uploaded to COS first. Returns the new track id and caption count.",
 		args: {
 			language: "BCP-47 code or 'auto'? (default auto)",
-			modelId: "TranscriptionModelId? (default project default)",
 		},
 		run: async ({ editor, args }) => {
 			const audioBlob = await extractTimelineAudio({
@@ -2734,7 +2730,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				mediaAssets: editor.media.getAssets(),
 				totalDuration: editor.timeline.getTotalDuration(),
 			});
-			const { samples } = await decodeAudioToFloat32({
+			const { samples, sampleRate } = await decodeAudioToFloat32({
 				audioBlob,
 				sampleRate: DEFAULT_TRANSCRIPTION_SAMPLE_RATE,
 			});
@@ -2743,13 +2739,11 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 					? (args.language as TranscriptionLanguage)
 					: undefined;
 			const result = await transcriptionService.transcribe({
-				audioData: samples,
+				audio: { samples, sampleRate },
+				projectId: editor.project.getActive().metadata.id,
 				...(language ? { language } : {}),
-				...(typeof args.modelId === "string"
-					? { modelId: args.modelId as TranscriptionModelId }
-					: {}),
 			});
-			const captions = buildCaptionChunks({ segments: result.segments });
+			const captions = buildCaptionChunks({ words: result.words });
 			const trackId = insertCaptionChunksAsTextTrack({ editor, captions });
 			if (!trackId) {
 				throw new Error("No captions were generated from the transcription");

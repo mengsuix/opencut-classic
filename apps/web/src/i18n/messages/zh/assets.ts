@@ -87,7 +87,7 @@ export const assets = {
 	"assets.textPresetSubtitleOutline": "描边字幕",
 	"assets.textPresetSubtitleBox": "底框字幕",
 	"assets.captionsPanelTitle": "字幕",
-	"assets.loadingModel": "正在加载模型 {progress}%",
+	"assets.uploadingAudio": "正在上传音频...",
 	"assets.transcribing": "正在转写...",
 	"assets.extractingAudio": "正在提取音频...",
 	"assets.preparingAudio": "正在准备音频...",

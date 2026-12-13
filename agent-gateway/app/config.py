@@ -107,3 +107,25 @@ JUDGE_REASONING_EFFORT = os.environ.get("JUDGE_REASONING_EFFORT", "high")
 MAX_TURNS_PER_SESSION = 1000
 IDLE_SESSION_SECONDS = float(os.environ.get("IDLE_SESSION_SECONDS", str(2 * 3600)))
 IDLE_CLEANUP_INTERVAL_SECONDS = 600
+
+# ---------------------------------------------------------------------------
+# 在线语音转写（WaveSpeed elevenlabs/scribe-v3）+ COS 中转
+# 桶为私有读：编辑器用 STS 临时密钥直传，服务端用永久密钥签预签名 GET 供 WaveSpeed 拉取
+# ---------------------------------------------------------------------------
+WAVESPEED_API_KEY = os.environ.get("WAVESPEED_API_KEY", "")
+WAVESPEED_BASE_URL = "https://api.wavespeed.ai/api/v3"
+WAVESPEED_TRANSCRIBE_MODEL = "elevenlabs/scribe-v3"
+WAVESPEED_POLL_INTERVAL_SECONDS = 2.0
+WAVESPEED_TRANSCRIBE_TIMEOUT_SECONDS = float(
+    os.environ.get("WAVESPEED_TRANSCRIBE_TIMEOUT_SECONDS", "900")
+)
+
+COS_SECRET_ID = os.environ.get("COS_SECRET_ID", "")
+COS_SECRET_KEY = os.environ.get("COS_SECRET_KEY", "")
+COS_BUCKET = os.environ.get("COS_BUCKET", "infer-w-1308091668")
+COS_REGION = os.environ.get("COS_REGION", "ap-guangzhou")
+# opencut 专用前缀，与 infer-web 的 infer-images/ 隔离；STS 临时密钥只放行本前缀
+COS_TRANSCRIBE_PREFIX = "opencut-stt"
+COS_STS_DURATION_SECONDS = 1800
+# WaveSpeed 在提交后拉取音频，预签名 URL 需覆盖排队 + 下载时间
+COS_SIGNED_URL_EXPIRED_SECONDS = 3600

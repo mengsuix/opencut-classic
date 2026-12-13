@@ -87,7 +87,7 @@ export const assets = {
 	"assets.textPresetSubtitleOutline": "Outline Subtitle",
 	"assets.textPresetSubtitleBox": "Boxed Subtitle",
 	"assets.captionsPanelTitle": "Captions",
-	"assets.loadingModel": "Loading model {progress}%",
+	"assets.uploadingAudio": "Uploading audio...",
 	"assets.transcribing": "Transcribing...",
 	"assets.extractingAudio": "Extracting audio...",
 	"assets.preparingAudio": "Preparing audio...",

@@ -62,7 +62,7 @@ export async function getGatewayToken(): Promise<string> {
 	}
 }
 
-async function agentFetch({
+export async function agentFetch({
 	path,
 	init = {},
 }: {

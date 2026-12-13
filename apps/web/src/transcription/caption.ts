@@ -1,49 +1,49 @@
-import type { TranscriptionSegment, CaptionChunk } from "@/transcription/types";
-import {
-	DEFAULT_WORDS_PER_CAPTION,
-	MIN_CAPTION_DURATION_SECONDS,
-} from "@/transcription/caption-defaults";
+import type { CaptionChunk, TranscriptWord } from "@/transcription/types";
+import { DEFAULT_WORDS_PER_CAPTION } from "@/transcription/caption-defaults";
 
+/**
+ * 按词数把词级时间戳切成字幕条。
+ * 时间直接取首词 start 与末词 end，不再按语速估算；spacing 条目只参与拼接文本，
+ * 不计入词数，因此中英文都能还原原始间距。
+ */
 export function buildCaptionChunks({
-	segments,
+	words,
 	wordsPerChunk = DEFAULT_WORDS_PER_CAPTION,
-	minDuration = MIN_CAPTION_DURATION_SECONDS,
 }: {
-	segments: TranscriptionSegment[];
+	words: TranscriptWord[];
 	wordsPerChunk?: number;
-	minDuration?: number;
 }): CaptionChunk[] {
 	const captions: CaptionChunk[] = [];
-	let globalEndTime = 0;
+	let text = "";
+	let wordCount = 0;
+	let startTime: number | null = null;
+	let endTime = 0;
 
-	for (const segment of segments) {
-		const words = segment.text.trim().split(/\s+/);
-		if (words.length === 0 || (words.length === 1 && words[0] === "")) continue;
-
-		const segmentDuration = segment.end - segment.start;
-		const wordsPerSecond = words.length / segmentDuration;
-
-		const chunks: string[] = [];
-		for (let i = 0; i < words.length; i += wordsPerChunk) {
-			chunks.push(words.slice(i, i + wordsPerChunk).join(" "));
-		}
-
-		let chunkStartTime = segment.start;
-		for (const chunk of chunks) {
-			const chunkWords = chunk.split(/\s+/).length;
-			const chunkDuration = Math.max(minDuration, chunkWords / wordsPerSecond);
-			const adjustedStartTime = Math.max(chunkStartTime, globalEndTime);
-
+	const flush = () => {
+		const trimmed = text.trim();
+		if (trimmed && startTime !== null && endTime > startTime) {
 			captions.push({
-				text: chunk,
-				startTime: adjustedStartTime,
-				duration: chunkDuration,
+				text: trimmed,
+				startTime,
+				duration: endTime - startTime,
 			});
-
-			globalEndTime = adjustedStartTime + chunkDuration;
-			chunkStartTime += chunkDuration;
 		}
+		text = "";
+		wordCount = 0;
+		startTime = null;
+		endTime = 0;
+	};
+
+	for (const word of words) {
+		if (word.type === "word") {
+			if (wordCount >= wordsPerChunk) flush();
+			if (startTime === null) startTime = word.start;
+			wordCount++;
+			endTime = word.end;
+		}
+		text += word.text;
 	}
+	flush();
 
 	return captions;
 }

@@ -8,8 +8,9 @@ set -e
 cd "$(dirname "$0")"
 if [ ! -d .venv ]; then
   python3 -m venv .venv
-  .venv/bin/pip install -r requirements.txt
 fi
+# 每次启动都对齐依赖：只在 .venv 不存在时安装的话，requirements.txt 新增的包不会生效
+.venv/bin/pip install -q -r requirements.txt
 if [ ! -f node_modules/hyperframes/bin/hyperframes.mjs ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
   npm ci --no-audit --no-fund
 fi

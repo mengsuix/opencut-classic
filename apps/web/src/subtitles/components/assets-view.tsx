@@ -113,16 +113,13 @@ export function Captions() {
 	);
 
 	const handleProgress = (progress: TranscriptionProgress) => {
-		if (progress.status === "loading-model") {
-			dispatch({
-				type: "update_step",
-				step: t("assets.loadingModel", {
-					progress: Math.round(progress.progress),
-				}),
-			});
-		} else if (progress.status === "transcribing") {
-			dispatch({ type: "update_step", step: t("assets.transcribing") });
-		}
+		dispatch({
+			type: "update_step",
+			step:
+				progress.status === "uploading"
+					? t("assets.uploadingAudio")
+					: t("assets.transcribing"),
+		});
 	};
 
 	const insertCaptions = ({
@@ -144,19 +141,20 @@ export function Captions() {
 			});
 
 			dispatch({ type: "update_step", step: t("assets.preparingAudio") });
-			const { samples } = await decodeAudioToFloat32({
+			const { samples, sampleRate } = await decodeAudioToFloat32({
 				audioBlob,
 				sampleRate: DEFAULT_TRANSCRIPTION_SAMPLE_RATE,
 			});
 
 			const result = await transcriptionService.transcribe({
-				audioData: samples,
+				audio: { samples, sampleRate },
+				projectId: editor.project.getActive().metadata.id,
 				language: selectedLanguage === "auto" ? undefined : selectedLanguage,
 				onProgress: handleProgress,
 			});
 
 			dispatch({ type: "update_step", step: t("assets.generatingCaptions") });
-			const captionChunks = buildCaptionChunks({ segments: result.segments });
+			const captionChunks = buildCaptionChunks({ words: result.words });
 
 			if (!insertCaptions({ captions: captionChunks })) {
 				dispatch({ type: "fail", error: t("assets.noCaptionsGenerated") });
