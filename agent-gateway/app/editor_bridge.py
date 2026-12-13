@@ -205,6 +205,11 @@ _IMAGE_COMMAND_TOOLS = {
 
 def _classify_command(command: str, args: dict) -> str:
     verb = command.split(".", 1)[-1]
+    # 不改工程的浏览器侧动作：复制进剪贴板、触发浏览器下载。粘贴才产生新元素。
+    if command in ("clipboard.copy", "media.download"):
+        return "read"
+    if command == "clipboard.paste":
+        return "added"
     if command in _IMAGE_COMMAND_TOOLS or command == "subtitles.plan" or verb.startswith(("list", "get", "read", "describe")) or verb == "status":
         return "read"
     if command == "fx.place":

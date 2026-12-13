@@ -20,6 +20,7 @@ import {
 	type ImageElement,
 	type SceneTracks,
 	type VideoTrack,
+	type TimelineElement,
 } from "@/timeline";
 import type { MediaAsset } from "@/media/types";
 import { buildEmptyTrack } from "@/timeline/placement";
@@ -30,12 +31,24 @@ import { AddTrackCommand } from "@/commands/timeline/track/add-track";
 import { BatchCommand } from "@/commands/batch-command";
 import { cloneAnimations } from "@/animation";
 import { floatToFrameRate, frameRateToFloat } from "@/fps/utils";
-import { isMaskableElement } from "@/timeline/element-utils";
+import { buildLibraryAudioElement, isMaskableElement } from "@/timeline/element-utils";
+import {
+	canToggleSourceAudio,
+	isSourceAudioSeparated,
+} from "@/timeline/audio-separation";
+import { TRANSITION_TYPES, type TransitionType } from "@/timeline/transition";
+import {
+	BUILTIN_SOUNDS,
+	SOUND_CATEGORIES,
+	type SoundCategory,
+} from "@/sounds/builtin-sounds";
+import { downloadBlob } from "@/utils/browser";
 import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
 import { buildScene } from "@/services/renderer/scene-builder";
 import type { AnyBaseNode } from "@/services/renderer/nodes/base-node";
 import { videoCache } from "@/services/video-cache/service";
-import { whenFontsSettled } from "@/fonts/google-fonts";
+import { getCachedFontAtlas, loadFontAtlas, whenFontsSettled } from "@/fonts/google-fonts";
+import { SYSTEM_FONTS } from "@/fonts/system-fonts";
 import {
 	isAnimatedHtml,
 	isScriptedHtml,
@@ -54,7 +67,10 @@ import { effectsRegistry } from "@/effects";
 import { graphicsRegistry, registerDefaultGraphics } from "@/graphics";
 import { buildDefaultMaskInstance, getMaskDefinitionsForMenu } from "@/masks";
 import type { Mask, MaskType } from "@/masks/types";
-import type { FreeformPathPoint } from "@/masks/freeform/path";
+import {
+	getFreeformSegmentCount,
+	type FreeformPathPoint,
+} from "@/masks/freeform/path";
 import { canvasRectToMaskParams } from "@/masks/canvas-rect";
 import {
 	getVisibleElementsWithBounds,
@@ -65,6 +81,7 @@ import {
 	buildFxFile,
 	FX_FORMAT,
 	FX_FORMAT_VERSION,
+	withFxExtension,
 	type FxPackage,
 } from "@/media/fx";
 import {
@@ -72,7 +89,9 @@ import {
 	type AnimationChannel,
 	type AnimationInterpolation,
 	type ChannelData,
+	type SelectedKeyframeRef,
 } from "@/animation/types";
+import type { SelectedMaskPointSelection } from "@/selection/editor-selection";
 import {
 	isCompositeChannelData,
 	isLeafChannelData,
@@ -104,7 +123,11 @@ import type { SubtitleCue } from "@/subtitles/types";
 import { getTextMeasurementContext } from "@/text/measure-element";
 import { resolveTextLayout, type TextLayoutParams } from "@/text/primitives";
 import type { TranscriptionLanguage } from "@/transcription/types";
-import type { ExportOptions } from "@/export";
+import {
+	EXPORT_FORMAT_VALUES,
+	EXPORT_QUALITY_VALUES,
+	type ExportOptions,
+} from "@/export";
 import { storageService } from "@/services/storage/service";
 import { TEXT_PRESETS, getTextPreset } from "@/text/presets";
 import { getParamNumericRange, type ParamDefinition, type ParamValues } from "@/params";
@@ -120,6 +143,14 @@ import { htmlAnimationWarnings, validateHtmlEffectSource } from "./html-validati
 import { validateElementPatchRootKeys } from "./patch-validation";
 import { useAiChatStore } from "@/editor/ai/ai-chat-store";
 import { describeSelectedElements } from "@/editor/ai/reference-snapshot";
+
+type BuiltinTransitionType = Exclude<TransitionType, "none" | "custom">;
+
+/** Built-in transitions the transitions panel offers; custom A/B visuals go
+ *  through transitions.apply_template / code_render.apply instead. */
+const BUILTIN_TRANSITION_TYPES = TRANSITION_TYPES.filter(
+	(type): type is BuiltinTransitionType => type !== "none" && type !== "custom",
+);
 
 const CODE_TRANSITION_TEMPLATES = [
 	{
@@ -208,6 +239,33 @@ const toTicks = (seconds: number): MediaTime =>
 	mediaTimeFromSeconds({ seconds });
 
 const toSeconds = (time: MediaTime): number => mediaTimeToSeconds({ time });
+
+/**
+ * Export enums are cast straight into the exporter, where an unknown value
+ * yields an undefined bitrate instead of an error — reject it here so the
+ * agent sees the legal values rather than a silently broken render.
+ */
+function requireExportValue<T extends string>({
+	value,
+	fallback,
+	allowed,
+	name,
+}: {
+	value: unknown;
+	fallback: T;
+	allowed: readonly T[];
+	name: string;
+}): T {
+	if (value === undefined) {
+		return fallback;
+	}
+	if (typeof value !== "string" || !allowed.includes(value as T)) {
+		throw new Error(
+			`Unknown export ${name}: ${String(value)} (expected ${allowed.join(" | ")})`,
+		);
+	}
+	return value as T;
+}
 
 const TIME_PATCH_KEYS = new Set([
 	"startTime",
@@ -2546,15 +2604,18 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"timeline.delete_elements": {
 		description:
-			"Delete elements from the timeline. Neighboring elements keep their positions (bridge commands never ripple-shift followers).",
+			"Delete elements from the timeline. Neighboring elements keep their positions by default (bridge commands never ripple-shift followers); pass forceRipple to close the vacated gaps by shifting later elements on the same tracks left. Undoing and then redoing a forceRipple delete does not re-apply the shift.",
 		args: {
 			elements: '[{ trackId, elementId }] | "$selection" (current selection)',
+			forceRipple:
+				"boolean? (default false) — true shifts later elements on the same tracks left to close the gaps left by the deleted elements",
 		},
 		run: ({ editor, args }) => {
 			editor.timeline.deleteElements({
 				elements: resolveElementRefs(editor, args.elements),
+				...(args.forceRipple === true ? { forceRipple: true } : {}),
 			});
-			return { deleted: true };
+			return { deleted: true, ...(args.forceRipple === true ? { rippled: true } : {}) };
 		},
 	},
 
@@ -2843,14 +2904,14 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			"Render and export the active project. The rendered file downloads in the browser when finished. Long-running for long timelines.",
 		args: {
 			format: "'mp4' | 'webm' (default mp4)",
-			quality: "'low' | 'medium' | 'high' | 'source'? (default high)",
+			quality: "'low' | 'medium' | 'high' | 'very_high'? (default high)",
 			fps: "number?",
 			includeAudio: "boolean? (default true)",
 		},
 		run: async ({ editor, args }) => {
 			const options: ExportOptions = {
-				format: (args.format as ExportOptions["format"]) ?? "mp4",
-				quality: (args.quality as ExportOptions["quality"]) ?? "high",
+				format: requireExportValue({ value: args.format, fallback: "mp4", allowed: EXPORT_FORMAT_VALUES, name: "format" }),
+				quality: requireExportValue({ value: args.quality, fallback: "high", allowed: EXPORT_QUALITY_VALUES, name: "quality" }),
 				...(typeof args.fps === "number"
 				? { fps: floatToFrameRate(args.fps) }
 				: {}),
@@ -2910,13 +2971,90 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 	},
 
 	"selection.set": {
-		description: "Replace the current selection.",
-		args: { elements: "[{ trackId, elementId }]" },
+		description:
+			"Replace the current selection with elements, keyframes, or freeform mask points — exactly one kind per call. Keyframe selection is what clipboard.copy uses for keyframe copies.",
+		args: {
+			elements: "[{ trackId, elementId }]?",
+			keyframes: "[{ trackId, elementId, propertyPath, keyframeId }]?",
+			maskPoints: "{ trackId, elementId, maskId, pointIds: string[] }?",
+		},
 		run: ({ editor, args }) => {
-			editor.selection.setSelectedElements({
-				elements: requireElementRefs(args.elements),
-			});
-			return { selected: editor.selection.getSelectedElements() };
+			const kinds = (["elements", "keyframes", "maskPoints"] as const).filter(
+				(key) => args[key] !== undefined,
+			);
+			if (kinds.length !== 1) {
+				throw new Error("Pass exactly one of elements / keyframes / maskPoints.");
+			}
+			if (args.elements !== undefined) {
+				editor.selection.setSelectedElements({
+					elements: requireElementRefs(args.elements),
+				});
+			} else if (args.keyframes !== undefined) {
+				const raw = args.keyframes;
+				if (!Array.isArray(raw) || raw.length === 0) {
+					throw new Error("keyframes must be a non-empty array");
+				}
+				const keyframes: SelectedKeyframeRef[] = raw.map((item) => {
+					const ref = item as Partial<SelectedKeyframeRef>;
+					if (
+						typeof ref?.trackId !== "string" ||
+						typeof ref?.elementId !== "string" ||
+						typeof ref?.propertyPath !== "string" ||
+						typeof ref?.keyframeId !== "string"
+					) {
+						throw new Error(
+							"Each keyframe ref needs trackId, elementId, propertyPath and keyframeId",
+						);
+					}
+					const element = findElement(editor, ref.trackId, ref.elementId);
+					if (!keyframeIdsOf(element).has(ref.keyframeId)) {
+						throw new Error(
+							`Keyframe ${ref.keyframeId} not found on element ${ref.elementId}.`,
+						);
+					}
+					return {
+						trackId: ref.trackId,
+						elementId: ref.elementId,
+						propertyPath: ref.propertyPath as SelectedKeyframeRef["propertyPath"],
+						keyframeId: ref.keyframeId,
+					};
+				});
+				editor.selection.setSelectedKeyframes({ keyframes });
+			} else {
+				const raw = args.maskPoints as Partial<SelectedMaskPointSelection> | undefined;
+				if (
+					typeof raw?.trackId !== "string" ||
+					typeof raw?.elementId !== "string" ||
+					typeof raw?.maskId !== "string" ||
+					!Array.isArray(raw.pointIds) ||
+					raw.pointIds.length === 0
+				) {
+					throw new Error(
+						"maskPoints needs trackId, elementId, maskId and a non-empty pointIds array",
+					);
+				}
+				const mask = getElementMasks(editor, raw.trackId, raw.elementId).find(
+					(candidate) => candidate.id === raw.maskId,
+				);
+				if (!mask || mask.type !== "freeform") {
+					throw new Error(`Freeform mask not found: ${raw.maskId}`);
+				}
+				const known = new Set(mask.params.path.map((point) => point.id));
+				for (const pointId of raw.pointIds) {
+					if (typeof pointId !== "string" || !known.has(pointId)) {
+						throw new Error(`Mask point not found: ${String(pointId)}`);
+					}
+				}
+				editor.selection.setSelectedMaskPoints({
+					selection: {
+						trackId: raw.trackId,
+						elementId: raw.elementId,
+						maskId: raw.maskId,
+						pointIds: raw.pointIds as string[],
+					},
+				});
+			}
+			return buildSelectionState(editor);
 		},
 	},
 
@@ -4211,13 +4349,23 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"masks.add": {
 		description:
-			"Add a mask with default params to an element (shape masks start as a centered box covering ~60% of the element's short side). Returns the new maskId. Use masks.list to discover maskType values, then masks.set_canvas_rect to place the mask over a canvas region.",
+			"Add a mask with default params to an element. Shape masks start as a centered box covering ~60% of the element's short side when the element is visible at the playhead; otherwise they fall back to 60% of its width and height. Returns the new maskId. Use masks.list to discover maskType values, then masks.set_canvas_rect to place the mask over a canvas region.",
 		args: { trackId: "string", elementId: "string", maskType: "string" },
 		run: ({ editor, args }) => {
 			const trackId = requireString(args.trackId, "trackId");
 			const elementId = requireString(args.elementId, "elementId");
+			// UI 按元素短边 60% 建方形遮罩；元素不在播放头可见时拿不到边界，
+			// 退回"宽高各 60%"的盒式默认。
+			let elementSize: { width: number; height: number } | undefined;
+			try {
+				const { bounds } = getVisibleElementBounds({ editor, trackId, elementId });
+				elementSize = { width: bounds.width, height: bounds.height };
+			} catch {
+				elementSize = undefined;
+			}
 			const mask = buildDefaultMaskInstance({
 				maskType: requireString(args.maskType, "maskType") as MaskType,
+				elementSize,
 			});
 			const existing = getElementMasks(editor, trackId, elementId);
 			if (existing.length > 0) {
@@ -4232,7 +4380,7 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 					},
 				],
 			});
-			return { maskId: mask.id };
+			return { maskId: mask.id, defaultSized: elementSize ? "short-side" : "box" };
 		},
 	},
 
@@ -4879,6 +5027,380 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				baseVolumeDb: baseVolume,
 				duckedVolumeDb: duckedVolume,
 			};
+		},
+	},
+
+	"timeline.reorder_track": {
+		description:
+			"Move a track one step up or down within its own section: overlay tracks reorder among overlay tracks (above the main track), audio tracks among audio tracks (below it). The main track cannot be reordered, and a track already at the edge of its section cannot move further in that direction.",
+		args: { trackId: "string", direction: "'up' | 'down'" },
+		run: ({ editor, args }) => {
+			const direction = requireString(args.direction, "direction");
+			if (direction !== "up" && direction !== "down") {
+				throw new Error("direction must be 'up' or 'down'");
+			}
+			const trackId = requireString(args.trackId, "trackId");
+			const before = editor.scenes.getActiveScene().tracks;
+			editor.timeline.moveTrack({ trackId, direction });
+			if (editor.scenes.getActiveScene().tracks === before) {
+				throw new Error(
+					`Track ${trackId} did not move ${direction}: the main track cannot be reordered, the track id does not exist, or the track is already at the edge of its section.`,
+				);
+			}
+			return { reordered: true, direction };
+		},
+	},
+
+	"timeline.toggle_source_audio_separation": {
+		description:
+			"Separate a video element's source audio onto its own audio track (the video then plays silent), or merge it back into the video when it is already separated. Only video elements whose media asset has audio can be toggled.",
+		args: { trackId: "string", elementId: "string" },
+		run: ({ editor, args }) => {
+			const trackId = requireString(args.trackId, "trackId");
+			const elementId = requireString(args.elementId, "elementId");
+			const element = findElement(editor, trackId, elementId) as unknown as TimelineElement;
+			const mediaId = (element as { mediaId?: unknown }).mediaId;
+			const mediaAsset =
+				typeof mediaId === "string"
+					? (editor.media.getAssets().find((asset) => asset.id === mediaId) ?? null)
+					: null;
+			if (!canToggleSourceAudio(element, mediaAsset)) {
+				throw new Error(
+					`Element ${elementId} cannot toggle source audio: it must be a video element whose media asset has an audio track.`,
+				);
+			}
+			const wasSeparated = isSourceAudioSeparated({ element });
+			editor.timeline.toggleSourceAudioSeparation({ trackId, elementId });
+			// 命令层可能静默失败（元素时长为 0、音频轨放置失败）；状态没变就不能报成功。
+			const updated = findElement(editor, trackId, elementId) as unknown as TimelineElement;
+			const nowSeparated =
+				updated.type === "video"
+					? isSourceAudioSeparated({ element: updated })
+					: wasSeparated;
+			if (nowSeparated === wasSeparated) {
+				throw new Error(
+					`Source audio state did not change for ${elementId}: the command failed silently (zero-length element or no free audio track placement).`,
+				);
+			}
+			return { separated: !wasSeparated };
+		},
+	},
+
+	"clipboard.copy": {
+		description:
+			"Copy the current selection into the editor clipboard: keyframes when keyframes are selected, otherwise elements. Select first with selection.set, then place the copy with clipboard.paste.",
+		run: ({ editor }) => {
+			const copied = editor.clipboard.copy();
+			if (!copied) {
+				throw new Error(
+					"Nothing to copy: select elements or keyframes first (selection.set).",
+				);
+			}
+			return { copied: true, type: editor.clipboard.getEntry()?.type };
+		},
+	},
+
+	"clipboard.paste": {
+		description:
+			"Paste the editor clipboard (from clipboard.copy) at a time (default: playhead), optionally onto a specific track. Pasted elements keep their relative spacing; pasted keyframes keep their offsets and curves.",
+		args: {
+			time: "seconds? (default: playhead)",
+			trackId: "string? (target track for pasted elements)",
+		},
+		run: ({ editor, args }) => {
+			if (!editor.clipboard.hasEntry()) {
+				throw new Error("The editor clipboard is empty: call clipboard.copy first.");
+			}
+			const pasted = editor.clipboard.paste({
+				...(typeof args.time === "number" ? { time: toTicks(args.time) } : {}),
+				...(typeof args.trackId === "string"
+					? { targetTrackId: args.trackId }
+					: {}),
+			});
+			if (!pasted) {
+				throw new Error(
+					"Nothing was pasted: the clipboard entry could not be placed at that time/track.",
+				);
+			}
+			return { pasted: true, selection: buildSelectionState(editor) };
+		},
+	},
+
+	"masks.freeform_insert_point": {
+		description:
+			"Insert one anchor point onto a freeform mask's segment without rewriting the whole path. The point lands at the closest position on that segment to canvasPoint and the path is recentered automatically. Requires the element to be visible at the playhead (same as masks.set_canvas_rect).",
+		args: {
+			trackId: "string",
+			elementId: "string",
+			maskId: "string",
+			segmentIndex:
+				"number (0-based segment between point i and point i+1; closed paths have one segment per point)",
+			canvasPoint: "{ x, y } canvas pixels",
+		},
+		run: ({ editor, args }) => {
+			const trackId = requireString(args.trackId, "trackId");
+			const elementId = requireString(args.elementId, "elementId");
+			const maskId = requireString(args.maskId, "maskId");
+			const segmentIndex = requireNumber(args.segmentIndex, "segmentIndex");
+			const rawPoint = args.canvasPoint as { x?: unknown; y?: unknown } | undefined;
+			if (typeof rawPoint?.x !== "number" || typeof rawPoint?.y !== "number") {
+				throw new Error("canvasPoint needs numeric x and y (canvas pixels)");
+			}
+			const target = getElementMasks(editor, trackId, elementId).find(
+				(mask) => mask.id === maskId,
+			);
+			if (!target) {
+				throw new Error(`Mask not found: ${maskId}`);
+			}
+			if (target.type !== "freeform") {
+				throw new Error(`Mask ${maskId} is not a freeform mask`);
+			}
+			const segmentCount = getFreeformSegmentCount({
+				points: target.params.path,
+				closed: target.params.closed,
+			});
+			if (
+				!Number.isInteger(segmentIndex) ||
+				segmentIndex < 0 ||
+				segmentIndex >= segmentCount
+			) {
+				throw new Error(
+					`segmentIndex ${segmentIndex} is out of range: the mask has ${segmentCount} segment(s), indexed from 0.`,
+				);
+			}
+			const before = target.params.path.length;
+			const { bounds } = getVisibleElementBounds({ editor, trackId, elementId });
+			editor.timeline.insertFreeformPathMaskPoint({
+				trackId,
+				elementId,
+				maskId,
+				segmentIndex,
+				canvasPoint: { x: rawPoint.x, y: rawPoint.y },
+				bounds,
+			});
+			const updated = getElementMasks(editor, trackId, elementId).find(
+				(mask) => mask.id === maskId,
+			);
+			if (
+				!updated ||
+				updated.type !== "freeform" ||
+				updated.params.path.length === before
+			) {
+				throw new Error(
+					`No point was inserted on segment ${segmentIndex} of mask ${maskId}.`,
+				);
+			}
+			return {
+				inserted: true,
+				segmentIndex,
+				pointCount: updated.params.path.length,
+			};
+		},
+	},
+
+	"fonts.list": {
+		description:
+			"List font families usable for text params.fontFamily: system fonts plus the bundled font atlas (~1900 families). Pass query to filter (case-insensitive substring) — unfiltered results are capped.",
+		args: {
+			query: "string? (case-insensitive substring filter on the family name)",
+			limit: "number? (default 200)",
+		},
+		run: async ({ args }) => {
+			const atlas = (await loadFontAtlas()) ?? getCachedFontAtlas();
+			const names = [
+				...new Set([
+					...(atlas ? Object.keys(atlas.fonts) : []),
+					...SYSTEM_FONTS,
+				]),
+			].sort();
+			const query =
+				typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
+			const matched = query
+				? names.filter((name) => name.toLowerCase().includes(query))
+				: names;
+			const limit =
+				typeof args.limit === "number" && args.limit > 0
+					? Math.floor(args.limit)
+					: 200;
+			return {
+				fonts: matched.slice(0, limit),
+				total: matched.length,
+				...(matched.length > limit ? { truncated: true } : {}),
+				...(atlas
+					? {}
+					: { warning: "Font atlas unavailable; only system fonts are listed." }),
+			};
+		},
+	},
+
+	"sounds.list": {
+		description:
+			"List the built-in sound effects library (name, category, duration, license). Place one on the timeline with sounds.add.",
+		args: {
+			category:
+				"string? (transition | impact | ui | electronic | foley | nature | human)",
+			query: "string? (case-insensitive substring filter on the name)",
+		},
+		run: ({ args }) => {
+			let sounds = BUILTIN_SOUNDS;
+			if (args.category !== undefined) {
+				const category = requireString(args.category, "category");
+				if (!SOUND_CATEGORIES.includes(category as SoundCategory)) {
+					throw new Error(
+						`Unknown sound category: ${category} (expected ${SOUND_CATEGORIES.join(" | ")})`,
+					);
+				}
+				sounds = sounds.filter((sound) => sound.category === category);
+			}
+			if (args.query !== undefined) {
+				const query = requireString(args.query, "query").trim().toLowerCase();
+				sounds = sounds.filter((sound) =>
+					sound.name.toLowerCase().includes(query),
+				);
+			}
+			return {
+				sounds: sounds.map((sound) => ({
+					id: sound.id,
+					name: sound.name,
+					category: sound.category,
+					duration: sound.duration,
+					author: sound.author,
+					license: sound.license,
+				})),
+				total: sounds.length,
+			};
+		},
+	},
+
+	"sounds.add": {
+		description:
+			"Insert a built-in sound effect (from sounds.list) onto an audio track at a time (default: playhead).",
+		args: {
+			soundId: "number (from sounds.list)",
+			time: "seconds? (default: playhead)",
+		},
+		run: async ({ editor, args }) => {
+			const soundId = requireNumber(args.soundId, "soundId");
+			const sound = BUILTIN_SOUNDS.find((candidate) => candidate.id === soundId);
+			if (!sound) {
+				throw new Error(`Unknown sound id: ${soundId} (use sounds.list)`);
+			}
+			const url = `/sounds/${sound.file}`;
+			const response = await fetch(url);
+			if (!response.ok) {
+				throw new Error(
+					`Failed to download sound ${sound.name}: ${response.status}`,
+				);
+			}
+			const audioContext = new AudioContext();
+			const buffer = await audioContext.decodeAudioData(
+				await response.arrayBuffer(),
+			);
+			await audioContext.close();
+			const startTime =
+				typeof args.time === "number"
+					? toTicks(args.time)
+					: editor.playback.getCurrentTime();
+			const inserted = insertAndSelect(
+				editor,
+				buildLibraryAudioElement({
+					sourceUrl: url,
+					name: sound.name,
+					duration: mediaTimeFromSeconds({ seconds: sound.duration }),
+					startTime,
+					buffer,
+				}),
+				{ mode: "auto", trackType: "audio" },
+			);
+			return {
+				soundId,
+				name: sound.name,
+				duration: sound.duration,
+				startTime: toSeconds(startTime),
+				...inserted,
+			};
+		},
+	},
+
+	"transitions.list_builtin": {
+		description:
+			"List the built-in transitions between two adjacent elements on the same track. Apply with transitions.apply_builtin; for custom A/B visuals use transitions.apply_template or code_render.apply.",
+		run: () => ({
+			transitions: BUILTIN_TRANSITION_TYPES.map((type) => ({
+				type,
+				defaultDuration: 0.5,
+				minDuration: 0.1,
+				maxDuration: 5,
+			})),
+		}),
+	},
+
+	"transitions.apply_builtin": {
+		description:
+			"Apply a built-in transition to an outgoing video/image element and its adjacent successor on the same track. Set semantics: re-applying the same type changes nothing; pass type 'none' to remove the transition. The transition plays over the last `duration` seconds of the outgoing element, so the two elements must be adjacent.",
+		args: {
+			trackId: "string",
+			elementId: "string (outgoing video/image)",
+			type: "'fade' | 'black' | 'zoom' | 'slide-left' | 'slide-right' | 'none'",
+			duration: "seconds? (default 0.5, 0.1~5)",
+		},
+		run: ({ editor, args }) => {
+			const trackId = requireString(args.trackId, "trackId");
+			const elementId = requireString(args.elementId, "elementId");
+			const type = requireString(args.type, "type");
+			if (
+				type !== "none" &&
+				!BUILTIN_TRANSITION_TYPES.includes(type as BuiltinTransitionType)
+			) {
+				throw new Error(
+					`Unknown built-in transition: ${type} (expected ${BUILTIN_TRANSITION_TYPES.join(" | ")} | none)`,
+				);
+			}
+			const element = findElement(editor, trackId, elementId);
+			if (element.type !== "video" && element.type !== "image") {
+				throw new Error(
+					`Element ${elementId} is not a video/image element; built-in transitions only apply to those.`,
+				);
+			}
+			const params: ParamValues = { "transition.type": type };
+			if (args.duration !== undefined) {
+				const duration = requireNumber(args.duration, "duration");
+				if (duration < 0.1 || duration > 5) {
+					throw new Error("duration must be between 0.1 and 5 seconds");
+				}
+				params["transition.duration"] = duration;
+			}
+			editor.timeline.updateElements({
+				updates: [{ trackId, elementId, patch: { params } }],
+			});
+			return {
+				applied: true,
+				type,
+				...(args.duration !== undefined
+					? { duration: params["transition.duration"] }
+					: {}),
+			};
+		},
+	},
+
+	"media.download": {
+		description:
+			"Download an imported media asset's file in the user's browser (fx assets download as a reusable .ocfx package). The file lands in the browser's downloads — the agent cannot read it back.",
+		args: { assetId: "string (from media.list)" },
+		run: ({ editor, args }) => {
+			const assetId = requireString(args.assetId, "assetId");
+			const asset = editor.media
+				.getAssets()
+				.find((candidate) => candidate.id === assetId);
+			if (!asset) {
+				throw new Error(`Media asset not found: ${assetId} (use media.list)`);
+			}
+			const filename =
+				asset.type === "fx"
+					? withFxExtension({ name: asset.name })
+					: asset.name;
+			downloadBlob({ blob: asset.file, filename });
+			return { filename, size: asset.file.size, mimeType: asset.file.type };
 		},
 	},
 };
