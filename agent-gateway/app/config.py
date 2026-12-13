@@ -122,9 +122,11 @@ WAVESPEED_TRANSCRIBE_TIMEOUT_SECONDS = float(
 
 # 在线配乐生成（WaveSpeed wavespeed-ai/ace-music-v1-flash）
 # 纯器乐时不传 lyrics；输出 48kHz 立体声，编辑器侧下载后入本地素材库
+# 实测 30 秒配乐耗时约 8.5 分钟，轮询上限须留足余量；须小于 editor_bridge 中
+# music.generate 的桥接超时（1200s），否则浏览器侧来不及下载入库就先被桥接超时掐掉
 WAVESPEED_MUSIC_MODEL = "wavespeed-ai/ace-music-v1-flash"
 WAVESPEED_MUSIC_TIMEOUT_SECONDS = float(
-    os.environ.get("WAVESPEED_MUSIC_TIMEOUT_SECONDS", "600")
+    os.environ.get("WAVESPEED_MUSIC_TIMEOUT_SECONDS", "900")
 )
 
 COS_SECRET_ID = os.environ.get("COS_SECRET_ID", "")

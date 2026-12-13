@@ -6,6 +6,9 @@ export const assets = {
 	"assets.tabTransitions": "Transitions",
 	"assets.tabAdjustment": "Adjustment",
 	"assets.tabSettings": "Settings",
+	"assets.effectsAiHint": " (ask AI assistant for more)",
+	"assets.textAiHint": " (ask AI assistant for more)",
+	"assets.transitionsAiHint": " (ask AI assistant for more)",
 	"assets.transitionSelectHint":
 		"Select a video or image clip, then click to apply a transition. It renders between that clip and the next adjacent clip on the same track (no gap between them); play across the junction to see it",
 	"assets.adjustmentCustom": "Custom Adjustment",

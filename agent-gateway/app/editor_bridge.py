@@ -37,8 +37,8 @@ COMMAND_TIMEOUTS: dict[str, float] = {
     "media.import": 600,
     "fx.place": 600,
     "export.start": 1800,
-    # 在线配乐生成：WaveSpeed 轮询上限 600s，再加浏览器下载与入库
-    "music.generate": 900,
+    # 在线配乐生成：WaveSpeed 轮询上限 900s，再加浏览器下载与入库
+    "music.generate": 1200,
     # 批量抽帧逐帧离屏渲染，24 帧在复杂工程上可能超过默认 120s
     "preview.capture_sequence": 300,
     # 视频素材离线抽帧，长 GOP 的 4K 素材多次 seek 解码可能较慢

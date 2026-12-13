@@ -30,7 +30,9 @@ export function EffectsView() {
 	const effects = effectsRegistry.getAll();
 
 	return (
-		<PanelView title={t("properties.tabEffects")}>
+		<PanelView
+			title={`${t("properties.tabEffects")}${t("assets.effectsAiHint")}`}
+		>
 			<EffectsList effects={effects} />
 		</PanelView>
 	);

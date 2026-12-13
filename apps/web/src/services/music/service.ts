@@ -5,7 +5,10 @@ import { processMediaAssets } from "@/media/processing";
 import { toElementDurationTicks } from "@/timeline/creation";
 import { buildElementFromMedia } from "@/timeline/element-utils";
 
-const musicResponseSchema = z.object({ url: z.string() });
+const musicResponseSchema = z.object({
+	url: z.string(),
+	elapsedSeconds: z.number(),
+});
 
 const errorResponseSchema = z.object({ detail: z.string().optional() });
 
@@ -39,6 +42,8 @@ export interface GeneratedMusic {
 	name: string;
 	duration: number | undefined;
 	trackId: string | null;
+	/** gateway 调 WaveSpeed 生成的实际耗时（秒），供如实汇报，不要凭感觉估 */
+	elapsedSeconds: number;
 }
 
 /**
@@ -59,7 +64,7 @@ export async function generateMusicToTimeline({
 		},
 	});
 	if (!response.ok) throw new Error(await errorDetail(response));
-	const { url } = musicResponseSchema.parse(await response.json());
+	const { url, elapsedSeconds } = musicResponseSchema.parse(await response.json());
 
 	const audioResponse = await fetch(url);
 	if (!audioResponse.ok) {
@@ -96,5 +101,6 @@ export async function generateMusicToTimeline({
 		name: created.name,
 		duration: created.duration,
 		trackId,
+		elapsedSeconds,
 	};
 }

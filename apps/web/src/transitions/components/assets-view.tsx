@@ -59,7 +59,9 @@ export function TransitionsView() {
 	};
 
 	return (
-		<PanelView title={t("assets.tabTransitions")}>
+		<PanelView
+			title={`${t("assets.tabTransitions")}${t("assets.transitionsAiHint")}`}
+		>
 			<p className="text-muted-foreground mb-2.5 text-xs leading-relaxed">
 				{t("assets.transitionSelectHint")}
 			</p>

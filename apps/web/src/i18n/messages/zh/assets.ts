@@ -6,6 +6,9 @@ export const assets = {
 	"assets.tabTransitions": "转场",
 	"assets.tabAdjustment": "调节",
 	"assets.tabSettings": "设置",
+	"assets.effectsAiHint": "（更多特效请让 AI 剪辑助手生成）",
+	"assets.textAiHint": "（更多文本请让 AI 剪辑助手生成）",
+	"assets.transitionsAiHint": "（更多转场请让 AI 剪辑助手生成）",
 	"assets.transitionSelectHint":
 		"选中视频或图片片段后点击应用；转场作用于该片段与同轨道紧邻的下一个片段之间（中间不能有空隙），播放跨过两段交界处即可看到效果",
 	"assets.adjustmentCustom": "自定义调节",
