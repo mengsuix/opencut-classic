@@ -78,9 +78,10 @@ export function TextView() {
 	};
 
 	return (
-		<PanelView
-			title={`${t("assets.textPanelTitle")}${t("assets.textAiHint")}`}
-		>
+		<PanelView title={t("assets.textPanelTitle")}>
+			<p className="text-muted-foreground mb-2.5 text-xs leading-relaxed">
+				{t("assets.textAiHint")}
+			</p>
 			<div className="flex flex-col gap-1">
 				<DraggableItem
 					name={t("assets.defaultText")}
