@@ -84,6 +84,7 @@ export const assets = {
 	"assets.loadSavedSoundsFailed": "加载收藏的音效失败",
 	"assets.textPanelTitle": "文本",
 	"assets.defaultText": "默认文本",
+	"assets.textPresetSubtitleDefault": "默认字幕",
 	"assets.textPresetSubtitleOutline": "描边字幕",
 	"assets.textPresetSubtitleBox": "底框字幕",
 	"assets.uploadingAudio": "正在上传音频...",

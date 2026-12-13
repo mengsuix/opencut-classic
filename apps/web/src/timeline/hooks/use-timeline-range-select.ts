@@ -33,7 +33,7 @@ export function useTimelineRangeSelect({
 	const editor = useEditor();
 	const setDraftTimeRange = useUserMarksStore((s) => s.setDraftTimeRange);
 	const addReference = useAiChatStore((s) => s.addReference);
-	const setRangeMarking = useUserMarksStore((s) => s.setRangeMarking);
+	const setMarking = useUserMarksStore((s) => s.setMarking);
 
 	const sessionRef = useRef<DragSession | null>(null);
 	// Latest pointer X during a drag; read by the edge auto-scroll loop.
@@ -94,7 +94,7 @@ export function useTimelineRangeSelect({
 		const handleMove = (e: MouseEvent) => {
 			// Escape exited the mode mid-drag (and cleared the draft) — the
 			// gesture is cancelled; don't resurrect the draft.
-			if (!useUserMarksStore.getState().isRangeMarking) return;
+			if (!useUserMarksStore.getState().isMarking) return;
 			lastMouseXRef.current = e.clientX;
 			const current = toSeconds(e.clientX);
 			setDraftTimeRange({
@@ -106,7 +106,7 @@ export function useTimelineRangeSelect({
 			endSession();
 			suppressClickAfterRef.current = e.timeStamp;
 			// Mode exited mid-drag (Escape) — discard instead of committing.
-			if (!useUserMarksStore.getState().isRangeMarking) {
+			if (!useUserMarksStore.getState().isMarking) {
 				setDraftTimeRange(null);
 				return;
 			}
@@ -126,7 +126,7 @@ export function useTimelineRangeSelect({
 					reference: { kind: "time-point", name: "时间点", time: current },
 				});
 			}
-			setRangeMarking(false);
+			setMarking(false);
 		};
 
 		sessionRef.current = { handleMove, handleUp };

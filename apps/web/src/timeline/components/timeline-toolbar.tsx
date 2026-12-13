@@ -137,16 +137,16 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 	);
 	const { selectedElements } = useElementSelection();
 	const graphEditor = useGraphEditorController();
-	const isRangeMarking = useUserMarksStore((s) => s.isRangeMarking);
-	const setRangeMarking = useUserMarksStore((s) => s.setRangeMarking);
+	const isMarking = useUserMarksStore((s) => s.isMarking);
+	const setMarking = useUserMarksStore((s) => s.setMarking);
 
 	// Each drag exits the mode on mouseup (marking another range requires
 	// pressing the button again); Escape also exits — without clearing the
 	// element selection — and discards any in-progress draft.
 	useEffect(() => {
-		if (!isRangeMarking) return;
-		return registerCanceller({ fn: () => setRangeMarking(false) });
-	}, [isRangeMarking, setRangeMarking]);
+		if (!isMarking) return;
+		return registerCanceller({ fn: () => setMarking(false) });
+	}, [isMarking, setMarking]);
 
 	const selectedElement =
 		selectedElements.length === 1
@@ -338,9 +338,9 @@ const ToolbarLeftSection = memo(function ToolbarLeftSection({
 
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={CursorAddSelection01Icon} />}
-					isActive={isRangeMarking}
+					isActive={isMarking}
 					tooltip={t("timeline.rangeMark")}
-					onClick={() => setRangeMarking(!isRangeMarking)}
+					onClick={() => setMarking(!isMarking)}
 				/>
 
 				<div className="bg-border mx-1 h-6 w-px" />

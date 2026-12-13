@@ -3,7 +3,7 @@ export const timeline = {
 	"timeline.timelineRuler": "Timeline ruler",
 	"timeline.timeRangeMark": "Selected time range",
 	"timeline.clearTimeRangeMark": "Clear the selected time range",
-	"timeline.rangeMark": "Mark a time range (for AI)",
+	"timeline.rangeMark": "Mark a canvas region or time range (for AI)",
 	"timeline.timelinePlayhead": "Timeline playhead",
 	"timeline.dragPlayhead": "Drag playhead",
 	"timeline.locatePlayhead": "Locate playhead",

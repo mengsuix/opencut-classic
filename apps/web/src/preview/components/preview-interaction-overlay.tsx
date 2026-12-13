@@ -39,9 +39,9 @@ export function PreviewInteractionOverlay() {
 		? activeTabPerType[activeElement.type] === "masks"
 		: false;
 
-	const isRegionMarking = useUserMarksStore((s) => s.isRegionMarking);
+	const isMarking = useUserMarksStore((s) => s.isMarking);
 	const addReference = useAiChatStore((s) => s.addReference);
-	const setRegionMarking = useUserMarksStore((s) => s.setRegionMarking);
+	const setMarking = useUserMarksStore((s) => s.setMarking);
 	const canvasSize = useEditor(
 		(e) => e.project.getActiveOrNull()?.settings.canvasSize,
 	);
@@ -50,8 +50,8 @@ export function PreviewInteractionOverlay() {
 	// Escape exits the mode via the toolbar button's canceller — drop any
 	// in-progress draft immediately so a cancelled gesture never lingers.
 	useEffect(() => {
-		if (!isRegionMarking) setRegionDraft(null);
-	}, [isRegionMarking]);
+		if (!isMarking) setRegionDraft(null);
+	}, [isMarking]);
 
 	const {
 		onPointerDown,
@@ -70,7 +70,7 @@ export function PreviewInteractionOverlay() {
 			return;
 		}
 
-		if (isRegionMarking) {
+		if (isMarking) {
 			if (event.button !== 0) return;
 			const point = viewport.screenToCanvas({
 				clientX: event.clientX,
@@ -116,7 +116,7 @@ export function PreviewInteractionOverlay() {
 				event.currentTarget.releasePointerCapture(event.pointerId);
 			}
 			// Mode exited mid-drag (Escape) — discard instead of committing.
-			if (isRegionMarking && canvasSize) {
+			if (isMarking && canvasSize) {
 				const left = clamp({
 					value: Math.min(regionDraft.x0, regionDraft.x1) / canvasSize.width,
 					min: 0,
@@ -159,7 +159,7 @@ export function PreviewInteractionOverlay() {
 			setRegionDraft(null);
 			// Exit marking mode after the drag; drawing another region requires
 			// pressing the toolbar button again.
-			setRegionMarking(false);
+			setMarking(false);
 			return;
 		}
 
@@ -177,7 +177,7 @@ export function PreviewInteractionOverlay() {
 				event.currentTarget.releasePointerCapture(event.pointerId);
 			}
 			setRegionDraft(null);
-			setRegionMarking(false);
+			setMarking(false);
 			return;
 		}
 
@@ -191,7 +191,7 @@ export function PreviewInteractionOverlay() {
 				role="application"
 				aria-label={t("shell.previewCanvas")}
 				style={{
-					cursor: isRegionMarking
+					cursor: isMarking
 						? "crosshair"
 						: viewport.isPanning
 							? "grabbing"

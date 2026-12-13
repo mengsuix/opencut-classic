@@ -46,8 +46,7 @@ export default function Editor() {
 		chat.clearReferences({ resetNumbering: true });
 		chat.openPanel({ projectId });
 		const marks = useUserMarksStore.getState();
-		marks.setRegionMarking(false);
-		marks.setRangeMarking(false);
+		marks.setMarking(false);
 	}, [projectId]);
 
 	return (

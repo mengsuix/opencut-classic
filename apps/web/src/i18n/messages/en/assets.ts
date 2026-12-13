@@ -84,6 +84,7 @@ export const assets = {
 	"assets.loadSavedSoundsFailed": "Failed to load saved sounds",
 	"assets.textPanelTitle": "Text",
 	"assets.defaultText": "Default text",
+	"assets.textPresetSubtitleDefault": "Default Subtitle",
 	"assets.textPresetSubtitleOutline": "Outline Subtitle",
 	"assets.textPresetSubtitleBox": "Boxed Subtitle",
 	"assets.uploadingAudio": "Uploading audio...",

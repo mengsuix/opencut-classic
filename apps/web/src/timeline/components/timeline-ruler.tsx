@@ -71,7 +71,7 @@ export const TimelineRuler = memo(function TimelineRuler({
 	});
 	const draftTimeRange = useUserMarksStore((s) => s.draftTimeRange);
 	const removeReference = useAiChatStore((s) => s.removeReference);
-	const isRangeMarking = useUserMarksStore((s) => s.isRangeMarking);
+	const isMarking = useUserMarksStore((s) => s.isMarking);
 	const visibleDurationSeconds = dynamicTimelineWidth / pixelsPerSecond;
 	const effectiveDurationSeconds = Math.max(
 		durationSeconds,
@@ -155,7 +155,7 @@ export const TimelineRuler = memo(function TimelineRuler({
 				ref={rulerRef}
 				className={cn(
 					"relative select-none",
-					isRangeMarking ? "cursor-crosshair" : "cursor-default",
+					isMarking ? "cursor-crosshair" : "cursor-default",
 				)}
 				style={{
 					height: TIMELINE_RULER_HEIGHT_PX,

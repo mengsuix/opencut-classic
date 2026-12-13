@@ -9,6 +9,23 @@ export interface TextPreset {
 
 export const TEXT_PRESETS: TextPreset[] = [
 	{
+		key: "subtitle-default",
+		get name() {
+			return t("assets.textPresetSubtitleDefault");
+		},
+		params: {
+			fontFamily: "Arial",
+			fontSize: 5,
+			color: "#ffffff",
+			textAlign: "center",
+			fontWeight: "bold",
+			fontStyle: "normal",
+			textDecoration: "none",
+			letterSpacing: 0,
+			lineHeight: 1.2,
+		},
+	},
+	{
 		key: "subtitle-outline",
 		get name() {
 			return t("assets.textPresetSubtitleOutline");

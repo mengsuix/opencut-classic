@@ -555,7 +555,7 @@ export function Timeline() {
 		playheadRef,
 	});
 
-	const isRangeMarking = useUserMarksStore((s) => s.isRangeMarking);
+	const isMarking = useUserMarksStore((s) => s.isMarking);
 	const isRangeDragActive = useUserMarksStore((s) => s.draftTimeRange !== null);
 	const {
 		onRangeSelectMouseDown,
@@ -644,7 +644,7 @@ export function Timeline() {
 	});
 
 	useEdgeAutoScroll({
-		isActive: isRangeMarking && isRangeDragActive,
+		isActive: isMarking && isRangeDragActive,
 		getMouseClientX: () => rangeSelectLastMouseXRef.current,
 		rulerScrollRef,
 		tracksScrollRef,
@@ -732,11 +732,11 @@ export function Timeline() {
 				<div
 					className={cn(
 						"relative isolate flex flex-1 flex-col overflow-hidden",
-						isRangeMarking ? "cursor-crosshair" : "",
+						isMarking ? "cursor-crosshair" : "",
 					)}
 					ref={tracksContainerRef}
 					onMouseDownCapture={(event) => {
-						if (!isRangeMarking) return;
+						if (!isMarking) return;
 						// Let the range band's own clear button receive the press —
 						// this capture handler runs before the button can stop it.
 						if (
