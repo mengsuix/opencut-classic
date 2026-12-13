@@ -339,9 +339,13 @@ export function Captions() {
 						</SectionField>
 					</SectionFields>
 
+					<p className="text-muted-foreground mt-auto text-xs">
+						{t("assets.transcribeScopeHint")}
+					</p>
+
 					<Button
 						type="button"
-						className="mt-auto w-full"
+						className="w-full"
 						onClick={handleGenerateTranscript}
 						disabled={isProcessing || activeDiagnostics.length > 0}
 					>

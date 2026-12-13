@@ -105,6 +105,8 @@ export const assets = {
 	"assets.selectLanguage": "选择语言",
 	"assets.autoDetect": "自动检测",
 	"assets.generateTranscript": "生成字幕",
+	"assets.transcribeScopeHint":
+		"转写整条时间线的音频，与当前选中的片段无关",
 	"assets.langEn": "英语",
 	"assets.langEs": "西班牙语",
 	"assets.langIt": "意大利语",

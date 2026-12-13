@@ -107,6 +107,8 @@ export const assets = {
 	"assets.selectLanguage": "Select a language",
 	"assets.autoDetect": "Auto detect",
 	"assets.generateTranscript": "Generate transcript",
+	"assets.transcribeScopeHint":
+		"Transcribes the audio of the whole timeline, not the selected clip",
 	"assets.langEn": "English",
 	"assets.langEs": "Spanish",
 	"assets.langIt": "Italian",
