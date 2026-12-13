@@ -4,8 +4,8 @@ import { persist } from "zustand/middleware";
 import {
 	ArrowRightDoubleIcon,
 	Folder03Icon,
-	HeadphonesIcon,
 	MagicWand05Icon,
+	MusicNote01Icon,
 	TextIcon,
 	Settings01Icon,
 	SlidersHorizontalIcon,
@@ -17,7 +17,7 @@ import { t } from "@/i18n";
 export const TAB_KEYS = [
 	"media",
 	"effects",
-	"sounds",
+	"music",
 	"text",
 	"transitions",
 	"adjustment",
@@ -27,7 +27,7 @@ export const TAB_KEYS = [
 export const VISIBLE_TAB_KEYS = [
 	"media",
 	"effects",
-	"sounds",
+	"music",
 	"text",
 	"transitions",
 	"settings",
@@ -48,10 +48,10 @@ export const tabs = {
 			return t("assets.tabMedia");
 		},
 	},
-	sounds: {
-		icon: createHugeiconsIcon({ icon: HeadphonesIcon }),
+	music: {
+		icon: createHugeiconsIcon({ icon: MusicNote01Icon }),
 		get label() {
-			return t("assets.tabSounds");
+			return t("assets.tabMusic");
 		},
 	},
 	text: {

@@ -4,6 +4,8 @@
 返回 data.outputs[0]，实测结构为
 { audio_duration_secs, language_code, language_probability, text, transcription_id,
   words: [{ start, end, text, type: "word"|"spacing", logprob }] }（时间单位秒）。
+
+同一套提交/轮询也用于配乐生成（wavespeed-ai/ace-music-v1-flash），见 generate_music。
 """
 
 import asyncio
@@ -111,24 +113,30 @@ async def transcribe(
     return outputs[0]
 
 
-async def _poll(client: httpx.AsyncClient, headers: dict, poll_url: str) -> dict:
+async def _poll(
+    client: httpx.AsyncClient,
+    headers: dict,
+    poll_url: str,
+    *,
+    label: str = "转写",
+    timeout_seconds: float | None = None,
+) -> dict:
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + config.WAVESPEED_TRANSCRIBE_TIMEOUT_SECONDS
+    timeout = timeout_seconds or config.WAVESPEED_TRANSCRIBE_TIMEOUT_SECONDS
+    deadline = loop.time() + timeout
     while True:
         if loop.time() > deadline:
-            raise WaveSpeedError(
-                f"转写任务超时（已等待 {config.WAVESPEED_TRANSCRIBE_TIMEOUT_SECONDS:.0f} 秒）"
-            )
+            raise WaveSpeedError(f"{label}任务超时（已等待 {timeout:.0f} 秒）")
         await asyncio.sleep(config.WAVESPEED_POLL_INTERVAL_SECONDS)
         try:
             response = await client.get(
                 poll_url, headers=headers, timeout=_REQUEST_TIMEOUT_SECONDS
             )
         except httpx.HTTPError as error:
-            logger.warning("轮询转写结果失败，重试：%s", error)
+            logger.warning("轮询%s结果失败，重试：%s", label, error)
             continue
         if response.status_code != 200:
-            logger.warning("轮询转写结果返回 %s，重试", response.status_code)
+            logger.warning("轮询%s结果返回 %s，重试", label, response.status_code)
             continue
 
         data = _unwrap(response.json())
@@ -136,4 +144,59 @@ async def _poll(client: httpx.AsyncClient, headers: dict, poll_url: str) -> dict
         if status == "completed":
             return data
         if status in _TERMINAL_FAILURE:
-            raise WaveSpeedError(f"转写任务失败：{data.get('error') or status}")
+            raise WaveSpeedError(f"{label}任务失败：{data.get('error') or status}")
+
+
+async def generate_music(
+    *,
+    prompt: str,
+    duration: int,
+    lyrics: str | None = None,
+) -> str:
+    """提交配乐生成任务并轮询到终态，返回音频 URL。
+
+    lyrics 留空即纯器乐；duration 为目标秒数（10~600）。
+    """
+    headers = _headers()
+    payload: dict = {"prompt": prompt, "duration": duration}
+    if lyrics:
+        payload["lyrics"] = lyrics
+    submit_url = f"{config.WAVESPEED_BASE_URL}/{config.WAVESPEED_MUSIC_MODEL}"
+
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            submit_url, headers=headers, json=payload, timeout=_REQUEST_TIMEOUT_SECONDS
+        )
+        if response.status_code != 200:
+            raise WaveSpeedError(
+                f"提交配乐任务失败（{response.status_code}）：{response.text[:300]}"
+            )
+        data = _unwrap(response.json())
+
+        if data.get("status") != "completed":
+            request_id = data.get("id")
+            if not request_id:
+                raise WaveSpeedError("提交配乐任务失败：未获取到任务 ID")
+            poll_url = (data.get("urls") or {}).get("get") or (
+                f"{config.WAVESPEED_BASE_URL}/predictions/{request_id}/result"
+            )
+            data = await _poll(
+                client,
+                headers,
+                poll_url,
+                label="配乐",
+                timeout_seconds=config.WAVESPEED_MUSIC_TIMEOUT_SECONDS,
+            )
+
+    outputs = data.get("outputs") or []
+    if not outputs:
+        raise WaveSpeedError("配乐完成但未返回结果")
+    output = outputs[0]
+    if isinstance(output, str):
+        return output
+    if isinstance(output, dict):
+        for key in ("url", "audio", "audio_url", "download_url"):
+            value = output.get(key)
+            if isinstance(value, str) and value:
+                return value
+    raise WaveSpeedError("配乐完成但未返回音频地址")

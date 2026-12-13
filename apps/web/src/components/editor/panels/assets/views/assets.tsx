@@ -14,12 +14,6 @@ import {
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
 	Tooltip,
 	TooltipContent,
 	TooltipProvider,
@@ -45,8 +39,6 @@ import {
 } from "@/selection";
 import { buildElementFromMedia } from "@/timeline/element-utils";
 import {
-	type MediaSortKey,
-	type MediaSortOrder,
 	type MediaViewMode,
 	useAssetsPanelStore,
 } from "@/components/editor/panels/assets/assets-panel-store";
@@ -54,28 +46,18 @@ import { MASKABLE_ELEMENT_TYPES } from "@/timeline";
 import { downloadBlob } from "@/utils/browser";
 import { FX_FILE_EXTENSION, withFxExtension } from "@/media/fx";
 import type { MediaAsset } from "@/media/types";
-import { useT, type MessageKey } from "@/i18n";
+import { useT } from "@/i18n";
 import { useAiChatStore } from "@/editor/ai/ai-chat-store";
 import { cn } from "@/utils/ui";
 import {
-	CloudUploadIcon,
 	GridViewIcon,
 	LeftToRightListDashIcon,
-	SortingOneNineIcon,
 	Image02Icon,
 	MusicNote03Icon,
 	Video01Icon,
 	CodeIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
-
-const SORT_LABEL_KEYS: Record<MediaSortKey, MessageKey> = {
-	importedAt: "assets.sortImportedAt",
-	name: "assets.sortName",
-	type: "assets.sortType",
-	duration: "assets.sortDuration",
-	size: "assets.sortFileSize",
-};
 
 export function MediaView() {
 	const t = useT();
@@ -90,7 +72,6 @@ export function MediaView() {
 		clearHighlight,
 		mediaSortBy,
 		mediaSortOrder,
-		setMediaSort,
 	} = useAssetsPanelStore();
 
 	const [isProcessing, setIsProcessing] = useState(false);
@@ -216,17 +197,6 @@ export function MediaView() {
 		});
 	};
 
-	const handleSort = ({ key }: { key: MediaSortKey }) => {
-		if (mediaSortBy === key) {
-			setMediaSort({
-				key,
-				order: mediaSortOrder === "asc" ? "desc" : "asc",
-			});
-		} else {
-			setMediaSort({ key, order: "asc" });
-		}
-	};
-
 	const filteredMediaItems = useMemo(() => {
 		const filtered = [...mediaFiles];
 
@@ -282,9 +252,6 @@ export function MediaView() {
 						mediaViewMode={mediaViewMode}
 						setMediaViewMode={setMediaViewMode}
 						isProcessing={isProcessing}
-						sortBy={mediaSortBy}
-						sortOrder={mediaSortOrder}
-						onSort={handleSort}
 						onImport={openFilePicker}
 					/>
 				}
@@ -664,17 +631,11 @@ function MediaActions({
 	mediaViewMode,
 	setMediaViewMode,
 	isProcessing,
-	sortBy,
-	sortOrder,
-	onSort,
 	onImport,
 }: {
 	mediaViewMode: MediaViewMode;
 	setMediaViewMode: (mode: MediaViewMode) => void;
 	isProcessing: boolean;
-	sortBy: MediaSortKey;
-	sortOrder: MediaSortOrder;
-	onSort: ({ key }: { key: MediaSortKey }) => void;
 	onImport: () => void;
 }) {
 	const t = useT();
@@ -707,101 +668,16 @@ function MediaActions({
 						</p>
 					</TooltipContent>
 				</Tooltip>
-				<Tooltip>
-					<DropdownMenu>
-						<TooltipTrigger asChild>
-							<DropdownMenuTrigger asChild>
-								<Button
-									size="icon"
-									variant="ghost"
-									disabled={isProcessing}
-									className="items-center justify-center"
-								>
-									<HugeiconsIcon icon={SortingOneNineIcon} />
-								</Button>
-							</DropdownMenuTrigger>
-						</TooltipTrigger>
-						<DropdownMenuContent align="end">
-							<SortMenuItem
-								label={t("assets.sortImportedAt")}
-								sortKey="importedAt"
-								currentSortBy={sortBy}
-								currentSortOrder={sortOrder}
-								onSort={onSort}
-							/>
-							<SortMenuItem
-								label={t("assets.sortName")}
-								sortKey="name"
-								currentSortBy={sortBy}
-								currentSortOrder={sortOrder}
-								onSort={onSort}
-							/>
-							<SortMenuItem
-								label={t("assets.sortType")}
-								sortKey="type"
-								currentSortBy={sortBy}
-								currentSortOrder={sortOrder}
-								onSort={onSort}
-							/>
-							<SortMenuItem
-								label={t("assets.sortDuration")}
-								sortKey="duration"
-								currentSortBy={sortBy}
-								currentSortOrder={sortOrder}
-								onSort={onSort}
-							/>
-							<SortMenuItem
-								label={t("assets.sortFileSize")}
-								sortKey="size"
-								currentSortBy={sortBy}
-								currentSortOrder={sortOrder}
-								onSort={onSort}
-							/>
-						</DropdownMenuContent>
-					</DropdownMenu>
-					<TooltipContent>
-						<p>
-							{t("assets.sortByTooltip", {
-								key: t(SORT_LABEL_KEYS[sortBy]),
-								order: t(sortOrder === "asc" ? "assets.sortAsc" : "assets.sortDesc"),
-							})}
-						</p>
-					</TooltipContent>
-				</Tooltip>
 			</TooltipProvider>
 			<Button
 				variant="outline"
 				onClick={onImport}
 				disabled={isProcessing}
 				size="sm"
-				className="items-center justify-center gap-1.5"
+				className="items-center justify-center"
 			>
-				<HugeiconsIcon icon={CloudUploadIcon} />
 				{t("assets.import")}
 			</Button>
 		</div>
-	);
-}
-
-function SortMenuItem({
-	label,
-	sortKey,
-	currentSortBy,
-	currentSortOrder,
-	onSort,
-}: {
-	label: string;
-	sortKey: MediaSortKey;
-	currentSortBy: MediaSortKey;
-	currentSortOrder: MediaSortOrder;
-	onSort: ({ key }: { key: MediaSortKey }) => void;
-}) {
-	const isActive = currentSortBy === sortKey;
-	const arrow = isActive ? (currentSortOrder === "asc" ? "↑" : "↓") : "";
-
-	return (
-		<DropdownMenuItem onClick={() => onSort({ key: sortKey })}>
-			{label} {arrow}
-		</DropdownMenuItem>
 	);
 }

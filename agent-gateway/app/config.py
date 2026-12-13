@@ -120,6 +120,13 @@ WAVESPEED_TRANSCRIBE_TIMEOUT_SECONDS = float(
     os.environ.get("WAVESPEED_TRANSCRIBE_TIMEOUT_SECONDS", "900")
 )
 
+# 在线配乐生成（WaveSpeed wavespeed-ai/ace-music-v1-flash）
+# 纯器乐时不传 lyrics；输出 48kHz 立体声，编辑器侧下载后入本地素材库
+WAVESPEED_MUSIC_MODEL = "wavespeed-ai/ace-music-v1-flash"
+WAVESPEED_MUSIC_TIMEOUT_SECONDS = float(
+    os.environ.get("WAVESPEED_MUSIC_TIMEOUT_SECONDS", "600")
+)
+
 COS_SECRET_ID = os.environ.get("COS_SECRET_ID", "")
 COS_SECRET_KEY = os.environ.get("COS_SECRET_KEY", "")
 COS_BUCKET = os.environ.get("COS_BUCKET", "infer-w-1308091668")
