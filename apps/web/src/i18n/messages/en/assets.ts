@@ -64,10 +64,6 @@ export const assets = {
 		"Describe genre, mood, instruments and tempo, e.g. upbeat electronic bed for a product unboxing",
 	"assets.musicPromptRequired": "Describe the music first",
 	"assets.musicDurationLabel": "Duration (seconds, 10-600)",
-	"assets.musicInstrumental": "Instrumental only",
-	"assets.musicLyricsLabel": "Lyrics",
-	"assets.musicLyricsPlaceholder":
-		"Lyrics with section tags such as [Verse] and [Chorus]",
 	"assets.musicGenerate": "Generate music",
 	"assets.musicGenerating": "Generating music...",
 	"assets.musicGenerateFailed": "Failed to generate music",

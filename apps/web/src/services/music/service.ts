@@ -30,27 +30,23 @@ const EXTENSION_BY_MIME: Record<string, string> = {
 export interface GenerateMusicInput {
 	prompt: string;
 	duration: number;
-	instrumental: boolean;
-	lyrics?: string;
 	name: string;
 }
 
 /**
  * 在线配乐生成：gateway 调 WaveSpeed 拿音频地址，编辑器下载后入本地素材库，
- * 再作为音频元素插入时间轴。
+ * 再作为音频元素插入时间轴。固定纯器乐，不传歌词。
  */
 export async function generateMusicToTimeline({
 	prompt,
 	duration,
-	instrumental,
-	lyrics,
 	name,
 }: GenerateMusicInput): Promise<void> {
 	const response = await agentFetch({
 		path: "/api/agent/music",
 		init: {
 			method: "POST",
-			body: JSON.stringify({ prompt, duration, instrumental, lyrics }),
+			body: JSON.stringify({ prompt, duration }),
 		},
 	});
 	if (!response.ok) throw new Error(await errorDetail(response));

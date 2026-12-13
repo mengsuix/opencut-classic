@@ -147,20 +147,13 @@ async def _poll(
             raise WaveSpeedError(f"{label}任务失败：{data.get('error') or status}")
 
 
-async def generate_music(
-    *,
-    prompt: str,
-    duration: int,
-    lyrics: str | None = None,
-) -> str:
-    """提交配乐生成任务并轮询到终态，返回音频 URL。
+async def generate_music(*, prompt: str, duration: int) -> str:
+    """提交纯器乐配乐生成任务并轮询到终态，返回音频 URL。
 
-    lyrics 留空即纯器乐；duration 为目标秒数（10~600）。
+    不传 lyrics，模型按纯器乐生成；duration 为目标秒数（10~600）。
     """
     headers = _headers()
     payload: dict = {"prompt": prompt, "duration": duration}
-    if lyrics:
-        payload["lyrics"] = lyrics
     submit_url = f"{config.WAVESPEED_BASE_URL}/{config.WAVESPEED_MUSIC_MODEL}"
 
     async with httpx.AsyncClient() as client:

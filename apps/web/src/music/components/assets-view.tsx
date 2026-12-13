@@ -13,7 +13,6 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useT, type MessageKey } from "@/i18n";
 import { generateMusicToTimeline } from "@/services/music/service";
@@ -64,8 +63,6 @@ export function MusicView() {
 	const [styleId, setStyleId] = useState("custom");
 	const [prompt, setPrompt] = useState("");
 	const [duration, setDuration] = useState(DEFAULT_DURATION_SECONDS);
-	const [instrumental, setInstrumental] = useState(true);
-	const [lyrics, setLyrics] = useState("");
 	const [isGenerating, setIsGenerating] = useState(false);
 
 	const handleStyleChange = (value: string) => {
@@ -95,8 +92,6 @@ export function MusicView() {
 			await generateMusicToTimeline({
 				prompt: trimmedPrompt,
 				duration: clampedDuration,
-				instrumental,
-				lyrics: instrumental ? undefined : lyrics,
 				name: t("assets.musicAssetName", {
 					time: new Date().toISOString().slice(11, 19).replace(/:/g, ""),
 				}),
@@ -159,30 +154,6 @@ export function MusicView() {
 					onChange={(event) => setDuration(Number(event.target.value))}
 				/>
 			</div>
-
-			<div className="flex items-center justify-between">
-				<Label htmlFor="music-instrumental">
-					{t("assets.musicInstrumental")}
-				</Label>
-				<Switch
-					id="music-instrumental"
-					checked={instrumental}
-					onCheckedChange={setInstrumental}
-				/>
-			</div>
-
-			{!instrumental && (
-				<div className="flex flex-col gap-2">
-					<Label htmlFor="music-lyrics">{t("assets.musicLyricsLabel")}</Label>
-					<Textarea
-						id="music-lyrics"
-						value={lyrics}
-						onChange={(event) => setLyrics(event.target.value)}
-						placeholder={t("assets.musicLyricsPlaceholder")}
-						className="min-h-[120px] resize-y"
-					/>
-				</div>
-			)}
 
 			<Button
 				onClick={handleGenerate}
