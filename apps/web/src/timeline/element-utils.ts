@@ -15,7 +15,6 @@ import {
 	type CreateHtmlElement,
 	type CreateCodeElement,
 	type CreateUploadAudioElement,
-	type CreateLibraryAudioElement,
 	type TextElement,
 	type ElementType,
 	type SceneTracks,
@@ -403,37 +402,6 @@ export function buildElementFromMedia({
 		case "fx":
 			return buildFxElement({ fx, name, duration, startTime });
 	}
-}
-
-export function buildLibraryAudioElement({
-	sourceUrl,
-	name,
-	duration,
-	startTime,
-	buffer,
-}: {
-	sourceUrl: string;
-	name: string;
-	duration: MediaTime;
-	startTime: MediaTime;
-	buffer?: AudioBuffer;
-}): CreateLibraryAudioElement {
-	const element: CreateLibraryAudioElement = {
-		type: "audio",
-		sourceType: "library",
-		sourceUrl,
-		name,
-		duration,
-		startTime,
-		trimStart: ZERO_MEDIA_TIME,
-		trimEnd: ZERO_MEDIA_TIME,
-		sourceDuration: duration,
-		params: buildDefaultElementParams({ type: "audio" }),
-	};
-	if (buffer) {
-		element.buffer = buffer;
-	}
-	return element;
 }
 
 /** Timeline elements referencing a given media asset. */

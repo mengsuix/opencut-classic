@@ -31,17 +31,12 @@ import { AddTrackCommand } from "@/commands/timeline/track/add-track";
 import { BatchCommand } from "@/commands/batch-command";
 import { cloneAnimations } from "@/animation";
 import { floatToFrameRate, frameRateToFloat } from "@/fps/utils";
-import { buildLibraryAudioElement, isMaskableElement } from "@/timeline/element-utils";
+import { isMaskableElement } from "@/timeline/element-utils";
 import {
 	canToggleSourceAudio,
 	isSourceAudioSeparated,
 } from "@/timeline/audio-separation";
 import { TRANSITION_TYPES, type TransitionType } from "@/timeline/transition";
-import {
-	BUILTIN_SOUNDS,
-	SOUND_CATEGORIES,
-	type SoundCategory,
-} from "@/sounds/builtin-sounds";
 import { downloadBlob } from "@/utils/browser";
 import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
 import { buildScene } from "@/services/renderer/scene-builder";
@@ -5243,95 +5238,6 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				...(atlas
 					? {}
 					: { warning: "Font atlas unavailable; only system fonts are listed." }),
-			};
-		},
-	},
-
-	"sounds.list": {
-		description:
-			"List the built-in sound effects library (name, category, duration, license). Place one on the timeline with sounds.add.",
-		args: {
-			category:
-				"string? (transition | impact | ui | electronic | foley | nature | human)",
-			query: "string? (case-insensitive substring filter on the name)",
-		},
-		run: ({ args }) => {
-			let sounds = BUILTIN_SOUNDS;
-			if (args.category !== undefined) {
-				const category = requireString(args.category, "category");
-				if (!SOUND_CATEGORIES.includes(category as SoundCategory)) {
-					throw new Error(
-						`Unknown sound category: ${category} (expected ${SOUND_CATEGORIES.join(" | ")})`,
-					);
-				}
-				sounds = sounds.filter((sound) => sound.category === category);
-			}
-			if (args.query !== undefined) {
-				const query = requireString(args.query, "query").trim().toLowerCase();
-				sounds = sounds.filter((sound) =>
-					sound.name.toLowerCase().includes(query),
-				);
-			}
-			return {
-				sounds: sounds.map((sound) => ({
-					id: sound.id,
-					name: sound.name,
-					category: sound.category,
-					duration: sound.duration,
-					author: sound.author,
-					license: sound.license,
-				})),
-				total: sounds.length,
-			};
-		},
-	},
-
-	"sounds.add": {
-		description:
-			"Insert a built-in sound effect (from sounds.list) onto an audio track at a time (default: playhead).",
-		args: {
-			soundId: "number (from sounds.list)",
-			time: "seconds? (default: playhead)",
-		},
-		run: async ({ editor, args }) => {
-			const soundId = requireNumber(args.soundId, "soundId");
-			const sound = BUILTIN_SOUNDS.find((candidate) => candidate.id === soundId);
-			if (!sound) {
-				throw new Error(`Unknown sound id: ${soundId} (use sounds.list)`);
-			}
-			const url = `/sounds/${sound.file}`;
-			const response = await fetch(url);
-			if (!response.ok) {
-				throw new Error(
-					`Failed to download sound ${sound.name}: ${response.status}`,
-				);
-			}
-			const audioContext = new AudioContext();
-			const buffer = await audioContext.decodeAudioData(
-				await response.arrayBuffer(),
-			);
-			await audioContext.close();
-			const startTime =
-				typeof args.time === "number"
-					? toTicks(args.time)
-					: editor.playback.getCurrentTime();
-			const inserted = insertAndSelect(
-				editor,
-				buildLibraryAudioElement({
-					sourceUrl: url,
-					name: sound.name,
-					duration: mediaTimeFromSeconds({ seconds: sound.duration }),
-					startTime,
-					buffer,
-				}),
-				{ mode: "auto", trackType: "audio" },
-			);
-			return {
-				soundId,
-				name: sound.name,
-				duration: sound.duration,
-				startTime: toSeconds(startTime),
-				...inserted,
 			};
 		},
 	},
