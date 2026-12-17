@@ -1,1 +1,1 @@
-export const DEFAULT_WORDS_PER_CAPTION = 3;
+export const CAPTION_PAUSE_SECONDS = 0.5;
