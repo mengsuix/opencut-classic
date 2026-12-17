@@ -18,7 +18,20 @@ test("keeps Chinese sentences together and attaches standalone punctuation", () 
 	]);
 });
 
-test("cuts on a clear pause without counting words or filling silence", () => {
+test("does not cut mid-sentence on a pause when sentence punctuation is present", () => {
+	const words = [
+		word({ text: "我喜欢……", start: 1, end: 1.5 }),
+		word({ text: "吃苹果。", start: 2.25, end: 3 }),
+		word({ text: "我喜欢玩乐高。", start: 3, end: 4.25 }),
+	];
+
+	expect(buildCaptionChunks({ words })).toEqual([
+		{ text: "我喜欢……吃苹果。", startTime: 1, duration: 2 },
+		{ text: "我喜欢玩乐高。", startTime: 3, duration: 1.25 },
+	]);
+});
+
+test("falls back to a clear pause when the transcript has no sentence punctuation", () => {
 	const words = [
 		word({ text: "one", start: 1, end: 1.25 }),
 		space,

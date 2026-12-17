@@ -1,7 +1,7 @@
 import type { CaptionChunk, TranscriptWord } from "@/transcription/types";
 import { CAPTION_PAUSE_SECONDS } from "@/transcription/caption-defaults";
 
-const SENTENCE_END = /[。！？.!?…][”’」』）)"']*\s*$/u;
+const SENTENCE_END = /[。！？.!?][”’」』）)"']*\s*$/u;
 const TRAILING_PUNCTUATION = /^[。！？.!?…，、；：,;:”’」』）)"']+$/u;
 
 export function buildCaptionChunks({
@@ -10,6 +10,7 @@ export function buildCaptionChunks({
 	words: TranscriptWord[];
 }): CaptionChunk[] {
 	const captions: CaptionChunk[] = [];
+	const hasSentencePunctuation = words.some(({ text }) => SENTENCE_END.test(text));
 	let text = "";
 	let startTime: number | null = null;
 	let endTime = 0;
@@ -34,7 +35,8 @@ export function buildCaptionChunks({
 				startTime !== null &&
 				word.start >= endTime &&
 				!TRAILING_PUNCTUATION.test(word.text.trim()) &&
-				(word.start - endTime >= CAPTION_PAUSE_SECONDS || SENTENCE_END.test(text))
+				(SENTENCE_END.test(text) ||
+					(!hasSentencePunctuation && word.start - endTime >= CAPTION_PAUSE_SECONDS))
 			) {
 				flush();
 			}
