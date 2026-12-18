@@ -64,7 +64,13 @@ mock.module("@/wasm", () => ({
 	lastFrameMediaTime: ({ duration }: { duration: number }) => duration - 1,
 	parseMediaTimecode: () => null,
 }));
-const { BRIDGE_COMMANDS } = await import("../registry");
+const {
+	BRIDGE_COMMANDS,
+	buildSequenceResult,
+	chunkSequenceFrames,
+	resolveContactSheetLayout,
+	resolveSequenceTimes,
+} = await import("../registry");
 const { registerDefaultMasks } = await import("@/masks");
 const { UpsertKeyframeCommand } =
 	await import("@/commands/timeline/element/keyframes/upsert-keyframe");
@@ -77,6 +83,55 @@ const { resolveMaskParamsAtTime } =
 const { coerceParamValue, getParamNumericRange } = await import("@/params");
 import type { Command } from "@/commands/base-command";
 registerDefaultMasks();
+
+test("video sampling defaults to eight frames and batches sheets by four", () => {
+	expect(resolveSequenceTimes({ args: {}, durationSeconds: 80 })).toHaveLength(8);
+	const frames = Array.from({ length: 24 }, (_, index) => ({
+		time: index,
+		canvas: {} as HTMLCanvasElement,
+		signature: new Uint8Array(256),
+	}));
+	for (const [count, batches] of [[8, [4, 4]], [12, [4, 4, 4]], [24, [4, 4, 4, 4, 4, 4]]] as const) {
+		const chunks = chunkSequenceFrames({ frames: frames.slice(0, count) });
+		expect(chunks.map((chunk) => chunk.length)).toEqual([...batches]);
+		if (count === 8) {
+			const result = buildSequenceResult({
+				sheets: chunks.map((chunk, index) => ({
+					frames: chunk,
+					canvas: {
+						width: 964,
+						height: 580,
+						toDataURL: () => `data:image/jpeg;base64,sheet${index}`,
+					} as unknown as HTMLCanvasElement,
+				})),
+				sampled: chunkSequenceFrames({ frames: frames.slice(0, count) }).flat(),
+				kept: frames.slice(0, count),
+			});
+			expect(result.images).toHaveLength(2);
+			expect(result.images.map((image) => image.frames)).toEqual([
+				[0, 1, 2, 3],
+				[4, 5, 6, 7],
+			]);
+		}
+	}
+});
+
+test("contact sheets use 480px cells and cap the long edge at 2048px", () => {
+	expect(resolveContactSheetLayout({ frameCount: 4, cellWidth: 480, cellHeight: 270 })).toMatchObject({
+		columns: 2,
+		rows: 2,
+		width: 964,
+		height: 580,
+	});
+	const vertical = resolveContactSheetLayout({
+		frameCount: 4,
+		cellWidth: 640,
+		cellHeight: 1138,
+	});
+	expect(Math.max(vertical.width, vertical.height)).toBeLessThanOrEqual(2048);
+	expect(vertical.columns).toBe(2);
+	expect(vertical.rows).toBe(2);
+});
 
 function video(id: string, startTime = 5000): VideoElement {
 	return {

@@ -104,6 +104,17 @@ JUDGE_MODEL = os.environ.get("JUDGE_MODEL", _provider_config["judge_model"])
 # 思考强度：none/low/high/max（思考模式下 temperature 不生效，故不传）
 JUDGE_REASONING_EFFORT = os.environ.get("JUDGE_REASONING_EFFORT", "high")
 
+# Qwen3.8-Omni 音频理解（understand_audio 工具）；密钥与 endpoint 必须属于同一地域
+QWEN_OMNI_BASE_URL = os.environ.get(
+    "QWEN_OMNI_BASE_URL",
+    "https://llm-2eks5azlsju7hj0t.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+).rstrip("/")
+QWEN_OMNI_API_KEY = os.environ.get(
+    "QWEN_OMNI_API_KEY", os.environ.get("DASHSCOPE_API_KEY", "")
+)
+QWEN_OMNI_MODEL = os.environ.get("QWEN_OMNI_MODEL", "qwen3.8-omni-flash")
+QWEN_OMNI_TIMEOUT_SECONDS = float(os.environ.get("QWEN_OMNI_TIMEOUT_SECONDS", "300"))
+
 MAX_TURNS_PER_SESSION = 1000
 IDLE_SESSION_SECONDS = float(os.environ.get("IDLE_SESSION_SECONDS", str(2 * 3600)))
 IDLE_CLEANUP_INTERVAL_SECONDS = 600

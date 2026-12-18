@@ -42,11 +42,12 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
         ]}])
         self.assertEqual(editor_bridge._state_digest({"scenes": [], "tracks": None}), {"tracks": []})
 
-    async def test_generic_image_commands_require_multimodal_tools(self):
+    async def test_generic_multimodal_commands_require_dedicated_tools(self):
         for command, tool_name in {
             "preview.capture": "get_preview_frame",
             "preview.capture_sequence": "get_preview_sequence",
             "media.read": "read_media",
+            "media.read_audio": "understand_audio",
             "html.preview": "preview_html",
         }.items():
             with self.subTest(command=command), mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(return_value={})) as call:
@@ -58,9 +59,20 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_preview_sequence_can_disable_deduplication(self):
         args = {"timestamps": [1, 2], "dedupe": False}
-        with mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(return_value={"dataUrl": "data:image/png;base64,cG5n"})) as call:
-            await self.tools["get_preview_sequence"].handler(args)
+        response = {"images": [
+            {"dataUrl": "data:image/png;base64,cG5n", "width": 964, "height": 580, "frames": [1]},
+            {"dataUrl": "data:image/png;base64,cG5nMg==", "width": 964, "height": 580, "frames": [2]},
+        ]}
+        with mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(return_value=response)) as call:
+            result = await self.tools["get_preview_sequence"].handler(args)
         call.assert_awaited_once_with("test-session", "preview.capture_sequence", args)
+        payload = json.loads(result["content"][0]["text"])
+        self.assertEqual(len(payload["imageHandles"]), 2)
+        self.assertEqual(len(set(payload["imageHandles"])), 2)
+        self.assertNotIn("imageHandle", payload)
+        self.assertEqual([image["frames"] for image in payload["images"]], [[1], [2]])
+        self.assertEqual([block["data"] for block in result["content"][1:]], ["cG5n", "cG5nMg=="])
+        self.assertNotIn("base64", result["content"][0]["text"])
         self.assertEqual(self.tools["get_preview_sequence"].input_schema["properties"]["dedupe"]["type"], "boolean")
 
     async def test_image_tools_preserve_metadata_without_base64_text(self):
@@ -75,12 +87,82 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
                 payload = json.loads(result["content"][0]["text"])
                 handle = payload.pop("imageHandle")
                 self.assertTrue(handle)
+                if name != "get_preview_frame":
+                    self.assertEqual(payload.pop("imageHandles"), [handle])
+                    images = payload.pop("images")
+                    self.assertEqual(len(images), 1)
+                    self.assertEqual(images[0]["imageHandle"], handle)
                 self.assertEqual(payload, meta)
                 self.assertEqual(result["content"][1], {"type": "image", "data": "cG5n", "mimeType": "image/png"})
         with mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(return_value={"id": "audio", "type": "audio", "hasAudio": True})):
             result = await self.tools["read_media"].handler({"id": "audio"})
         self.assertEqual(len(result["content"]), 1)
         self.assertEqual(json.loads(result["content"][0]["text"]), {"id": "audio", "type": "audio", "hasAudio": True})
+
+    async def test_read_media_passes_full_resolution_single_frame(self):
+        response = {
+            "id": "video", "type": "video", "sampled": 1, "kept": 1, "dropped": 0, "frames": [4.2],
+            "images": [{"dataUrl": "data:image/jpeg;base64,anBn", "width": 3840, "height": 2160, "frames": [4.2]}],
+        }
+        args = {"id": "video", "timestamps": [4.2], "fullResolution": True}
+        with mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(return_value=response)) as call:
+            result = await self.tools["read_media"].handler(args)
+        call.assert_awaited_once_with("test-session", "media.read", args)
+        payload = json.loads(result["content"][0]["text"])
+        self.assertEqual(payload["images"][0]["width"], 3840)
+        self.assertEqual(payload["images"][0]["height"], 2160)
+        self.assertEqual(result["content"][1]["mimeType"], "image/jpeg")
+
+    async def test_understand_audio_batches_four_clips_per_model_call(self):
+        windows = [{"start": i * 100, "end": i * 100 + 5} for i in range(5)]
+        plan = {
+            "id": "audio", "name": "voice.wav", "type": "audio",
+            "range": {"start": 0, "end": 500}, "coverage": "sampled", "windows": windows,
+        }
+        wavs = [{
+            "status": "ok",
+            "segment": {"start": i * 100 + 0.5, "end": i * 100 + 4.5},
+            "dataUrl": "data:audio/wav;base64,V0FW",
+        } for i in range(5)]
+        with (
+            mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(side_effect=[plan, *wavs])) as call,
+            mock.patch.object(editor_bridge.audio_understand, "understand", new=mock.AsyncMock(side_effect=["第一批", "第二批"])) as understand,
+        ):
+            result = await self.tools["understand_audio"].handler({"id": "audio", "question": "说了什么"})
+        self.assertFalse(result.get("is_error", False))
+        payload = json.loads(result["content"][0]["text"])
+        self.assertEqual(payload["sampled"], 5)
+        self.assertEqual(payload["understood"], 5)
+        self.assertEqual(payload["modelCalls"], 2)
+        self.assertEqual([batch["sampleIndices"] for batch in payload["batches"]], [[0, 1, 2, 3], [4]])
+        self.assertEqual([batch["text"] for batch in payload["batches"]], ["第一批", "第二批"])
+        self.assertEqual([sample["batch"] for sample in payload["samples"]], [0, 0, 0, 0, 1])
+        self.assertNotIn("base64", result["content"][0]["text"])
+        self.assertEqual(call.await_count, 6)
+        self.assertEqual(call.await_args_list[1].args[2], {"id": "audio", "count": 8, "sampleIndex": 0})
+        self.assertEqual(call.await_args_list[5].args[2], {"id": "audio", "count": 8, "sampleIndex": 4})
+        self.assertEqual(understand.await_count, 2)
+        self.assertEqual(len(understand.await_args_list[0].kwargs["clips"]), 4)
+        self.assertEqual(len(understand.await_args_list[1].kwargs["clips"]), 1)
+        self.assertEqual(understand.await_args_list[0].kwargs["question"], "说了什么")
+        self.assertEqual(editor_bridge._classify_command("media.read_audio", {}), "read")
+
+    async def test_understand_audio_skips_model_for_silent_samples(self):
+        plan = {
+            "id": "audio", "type": "audio", "range": {"start": 0, "end": 2},
+            "coverage": "full", "windows": [{"start": 0, "end": 2}],
+        }
+        with (
+            mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(side_effect=[plan, {"status": "silent"}])) as call,
+            mock.patch.object(editor_bridge.audio_understand, "understand", new=mock.AsyncMock()) as understand,
+        ):
+            result = await self.tools["understand_audio"].handler({"id": "audio"})
+        payload = json.loads(result["content"][0]["text"])
+        self.assertEqual(payload["understood"], 0)
+        self.assertEqual(payload["skippedSilent"], 1)
+        self.assertEqual(payload["samples"], [{"index": 0, "window": {"start": 0, "end": 2}, "status": "silent"}])
+        self.assertEqual(call.await_count, 2)
+        understand.assert_not_awaited()
 
     async def test_image_handles_do_not_alias_after_rebuild_or_across_sessions(self):
         with mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(return_value={"dataUrl": "data:image/png;base64,b2xk"})):
@@ -103,15 +185,23 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(judge.await_args.args[1], [(b"new", "image/png")])
 
     async def test_overview_keeps_all_frames_and_reports_returned_sampling(self):
-        overview = {"dataUrl": "data:image/png;base64,cG5n", "sampled": 2, "kept": 2, "dropped": 0, "frames": [1.01, 1.99], "warning": "missing", "missingMedia": ["lost"]}
+        overview = {
+            "sampled": 8, "kept": 8, "dropped": 0,
+            "frames": [1, 2, 3, 4, 5, 6, 7, 8], "warning": "missing", "missingMedia": ["lost"],
+            "images": [
+                {"dataUrl": "data:image/png;base64,cG5n", "width": 964, "height": 580, "frames": [1, 2, 3, 4]},
+                {"dataUrl": "data:image/png;base64,cG5nMg==", "width": 964, "height": 580, "frames": [5, 6, 7, 8]},
+            ],
+        }
         with mock.patch.object(editor_bridge, "call_editor", new=mock.AsyncMock(return_value=overview)) as call, mock.patch.object(editor_bridge.visual_judge, "judge", new=mock.AsyncMock(return_value=(False, "PASS: false"))) as judge:
-            result = await self.tools["judge_visual"].handler({"requirement": "检查文字", "imageHandles": [], "overviewTimestamps": [1, 2]})
-        call.assert_awaited_once_with("test-session", "preview.capture_sequence", {"timestamps": [1, 2], "cellWidth": 640, "dedupe": False})
+            result = await self.tools["judge_visual"].handler({"requirement": "检查文字", "imageHandles": [], "overviewTimestamps": [1, 2, 3, 4, 5, 6, 7, 8]})
+        call.assert_awaited_once_with("test-session", "preview.capture_sequence", {"timestamps": [1, 2, 3, 4, 5, 6, 7, 8], "cellWidth": 640, "dedupe": False})
         notes = judge.await_args.args[0]
-        self.assertIn('"frames": [1.01, 1.99]', notes)
-        self.assertIn('"kept": 2', notes)
+        self.assertIn("效果图1~2", notes)
+        self.assertIn('"frames": [1, 2, 3, 4, 5, 6, 7, 8]', notes)
+        self.assertIn('"kept": 8', notes)
         self.assertIn('"missingMedia": ["lost"]', notes)
-        self.assertEqual(judge.await_args.args[1], [(b"png", "image/png")])
+        self.assertEqual(judge.await_args.args[1], [(b"png", "image/png"), (b"png2", "image/png")])
         self.assertFalse(json.loads(result["content"][0]["text"])["pass"])
 
     async def test_route_tool_preserves_original_despite_contradicting_notes(self):

@@ -46,6 +46,7 @@ OPENCUT_MCP_TOOLS = [
     "mcp__opencut__get_preview_frame",
     "mcp__opencut__get_preview_sequence",
     "mcp__opencut__read_media",
+    "mcp__opencut__understand_audio",
     "mcp__opencut__supply_media_window",
     "mcp__opencut__judge_visual",
     "mcp__opencut__judge_route",

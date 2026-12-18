@@ -255,14 +255,18 @@ async function resolveAudioBufferForElement({
 	}
 }
 
-async function resolveAudioBufferForAsset({
+export async function resolveAudioBufferForAsset({
 	asset,
 	audioContext,
+	start,
+	end,
 }: {
 	asset: MediaAsset;
 	audioContext: AudioContext;
+	start?: number;
+	end?: number;
 }): Promise<AudioBuffer | null> {
-	if (asset.type === "audio") {
+	if (asset.type === "audio" && start === undefined && end === undefined) {
 		try {
 			const arrayBuffer = await asset.file.arrayBuffer();
 			return await audioContext.decodeAudioData(arrayBuffer.slice(0));
@@ -287,7 +291,7 @@ async function resolveAudioBufferForAsset({
 		const chunks: AudioBuffer[] = [];
 		let totalSamples = 0;
 
-		for await (const { buffer } of sink.buffers(0)) {
+		for await (const { buffer } of sink.buffers(start ?? 0, end)) {
 			chunks.push(buffer);
 			totalSamples += buffer.length;
 		}

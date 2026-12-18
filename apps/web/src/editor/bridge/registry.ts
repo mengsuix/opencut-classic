@@ -109,6 +109,7 @@ import {
 	type VideoCodec,
 } from "mediabunny";
 import { decodeAudioToFloat32 } from "@/media/audio";
+import { readAudioForUnderstanding } from "@/media/audio-understanding";
 import { processMediaAssets } from "@/media/processing";
 import { transcriptionService } from "@/services/transcription/service";
 import { buildCaptionChunks } from "@/transcription/caption";
@@ -1022,10 +1023,41 @@ function formatClock({ seconds }: { seconds: number }): string {
 	return hours > 0 ? `${hours}:${time.padStart(7, "0")}` : time;
 }
 
-/**
- * Compose sampled frames into one labelled grid image. A single sheet keeps
- * the agent's image cost flat regardless of how many frames survived dedupe.
- */
+const SEQUENCE_SHEET_BATCH_SIZE = 4;
+const MAX_SEQUENCE_SHEET_EDGE = 2048;
+
+export function resolveContactSheetLayout({
+	frameCount,
+	cellWidth,
+	cellHeight,
+}: {
+	frameCount: number;
+	cellWidth: number;
+	cellHeight: number;
+}) {
+	const columns = Math.max(1, Math.min(2, frameCount));
+	const rows = Math.ceil(frameCount / columns);
+	const gap = 4;
+	const labelHeight = 18;
+	const scale = Math.min(
+		1,
+		(MAX_SEQUENCE_SHEET_EDGE - (columns - 1) * gap) / (columns * cellWidth),
+		(MAX_SEQUENCE_SHEET_EDGE - rows * labelHeight - (rows - 1) * gap) /
+			(rows * cellHeight),
+	);
+	const outputCellWidth = Math.max(1, Math.floor(cellWidth * scale));
+	const outputCellHeight = Math.max(1, Math.floor(cellHeight * scale));
+	return {
+		columns,
+		rows,
+		cellWidth: outputCellWidth,
+		cellHeight: outputCellHeight,
+		width: columns * outputCellWidth + (columns - 1) * gap,
+		height: rows * (outputCellHeight + labelHeight) + (rows - 1) * gap,
+	};
+}
+
+/** Compose at most four sampled frames into one labelled 2×2 sheet. */
 function buildContactSheet({
 	frames,
 	cellWidth,
@@ -1035,16 +1067,16 @@ function buildContactSheet({
 	cellWidth: number;
 	cellHeight: number;
 }): HTMLCanvasElement {
-	const columns = Math.max(
-		1,
-		Math.min(frames.length, Math.ceil(Math.sqrt(frames.length))),
-	);
-	const rows = Math.ceil(frames.length / columns);
+	const layout = resolveContactSheetLayout({
+		frameCount: frames.length,
+		cellWidth,
+		cellHeight,
+	});
 	const gap = 4;
 	const labelHeight = 18;
 	const sheet = document.createElement("canvas");
-	sheet.width = columns * cellWidth + (columns - 1) * gap;
-	sheet.height = rows * (cellHeight + labelHeight) + (rows - 1) * gap;
+	sheet.width = layout.width;
+	sheet.height = layout.height;
 	const ctx = sheet.getContext("2d");
 	if (!ctx) {
 		throw new Error("Failed to create contact sheet context");
@@ -1053,23 +1085,56 @@ function buildContactSheet({
 	ctx.fillRect(0, 0, sheet.width, sheet.height);
 
 	frames.forEach((frame, index) => {
-		const column = index % columns;
-		const row = Math.floor(index / columns);
-		const x = column * (cellWidth + gap);
-		const y = row * (cellHeight + labelHeight + gap);
-		ctx.drawImage(frame.canvas, x, y, cellWidth, cellHeight);
+		const column = index % layout.columns;
+		const row = Math.floor(index / layout.columns);
+		const x = column * (layout.cellWidth + gap);
+		const y = row * (layout.cellHeight + labelHeight + gap);
+		ctx.drawImage(
+			frame.canvas,
+			x,
+			y,
+			layout.cellWidth,
+			layout.cellHeight,
+		);
 		ctx.fillStyle = "#000000";
-		ctx.fillRect(x, y + cellHeight, cellWidth, labelHeight);
+		ctx.fillRect(x, y + layout.cellHeight, layout.cellWidth, labelHeight);
 		ctx.fillStyle = "#ffffff";
 		ctx.font = "12px monospace";
 		ctx.textBaseline = "middle";
 		ctx.fillText(
 			formatClock({ seconds: frame.time }),
 			x + 6,
-			y + cellHeight + labelHeight / 2,
+			y + layout.cellHeight + labelHeight / 2,
 		);
 	});
 	return sheet;
+}
+
+export function chunkSequenceFrames({
+	frames,
+}: {
+	frames: SequenceSampledFrame[];
+}): SequenceSampledFrame[][] {
+	const chunks: SequenceSampledFrame[][] = [];
+	for (let index = 0; index < frames.length; index += SEQUENCE_SHEET_BATCH_SIZE) {
+		chunks.push(frames.slice(index, index + SEQUENCE_SHEET_BATCH_SIZE));
+	}
+	return chunks;
+}
+
+function buildSequenceSheets({
+	frames,
+	cellWidth,
+	cellHeight,
+}: {
+	frames: SequenceSampledFrame[];
+	cellWidth: number;
+	cellHeight: number;
+}) {
+	return chunkSequenceFrames({ frames }).map((chunk) => ({
+		canvas: buildContactSheet({ frames: chunk, cellWidth, cellHeight }),
+		frames: chunk,
+	}));
 }
 
 interface SequenceSampledFrame {
@@ -1083,7 +1148,7 @@ interface SequenceSampledFrame {
  * timestamps 显式指定优先；否则在 [start, end] 内取等分 slice 中点
  * （保持在 slice 内部，避免正好落在切点上）。
  */
-function resolveSequenceTimes({
+export function resolveSequenceTimes({
 	args,
 	durationSeconds,
 }: {
@@ -1115,7 +1180,7 @@ function resolveSequenceTimes({
 		const rawCount =
 			typeof args.count === "number" && Number.isFinite(args.count)
 				? args.count
-				: 9;
+				: 8;
 		const count = Math.round(rawCount);
 		// Reject instead of silently clamping: a caller that asked for 100
 		// frames must not be told it got them when only 24 were sampled.
@@ -1170,19 +1235,22 @@ function dedupeSequenceFrames({
 	return kept;
 }
 
-function buildSequenceResult({
-	sheet,
+export function buildSequenceResult({
+	sheets,
 	sampled,
 	kept,
 }: {
-	sheet: HTMLCanvasElement;
+	sheets: Array<{ canvas: HTMLCanvasElement; frames: SequenceSampledFrame[] }>;
 	sampled: SequenceSampledFrame[];
 	kept: SequenceSampledFrame[];
 }) {
 	return {
-		dataUrl: sheet.toDataURL("image/jpeg", 0.85),
-		width: sheet.width,
-		height: sheet.height,
+		images: sheets.map(({ canvas, frames }) => ({
+			dataUrl: canvas.toDataURL("image/jpeg", 0.85),
+			width: canvas.width,
+			height: canvas.height,
+			frames: frames.map((frame) => Number(frame.time.toFixed(2))),
+		})),
 		sampled: sampled.length,
 		kept: kept.length,
 		dropped: sampled.length - kept.length,
@@ -3414,17 +3482,19 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"media.read": {
 		description:
-			"Read the VISUAL content of an imported media asset WITHOUT adding it to the timeline. For image assets returns the picture itself (downscaled, long edge 1280, transparency composited on white). For video assets returns one contact sheet of frames sampled across a time range (default the whole clip), each labelled with its timestamp; near-identical frames are dropped by default — same sampling semantics as preview.capture_sequence, narrow start/end for finer detail. Audio assets have no visual content — returns metadata only. Fx assets (type fx) return their stored preview thumbnail when one exists. Use this to look at library assets (e.g. the user's referenced 素材ID) instead of inserting them onto the timeline.",
+			"Read the VISUAL content of an imported media asset WITHOUT adding it to the timeline. Images are downscaled to long edge 1280. Videos return timestamped frames sampled across a time range (default the whole clip), batched after dedupe into 2×2 sheets of at most 4 frames; default 8 frames / 2 sheets, cell width 480, sheet long edge ≤2048. Narrow start/end or use timestamps for detail. fullResolution=true with exactly one timestamp returns one native-resolution video frame without a contact sheet. Audio returns metadata only; fx returns its thumbnail when available.",
 		args: {
 			id: "string (asset id from media.list / get_editor_state mediaAssets)",
 			start: "seconds? (video only: range start, default 0)",
 			end: "seconds? (video only: range end, default asset duration)",
-			count: "number? (video only: frames to sample before dedupe, default 9, max 24)",
+			count: "number? (video only: frames to sample before dedupe, default 8, max 24)",
 			timestamps:
 				"number[]? (video only: explicit sample times in seconds; overrides start/end/count)",
 			dedupe: "boolean? (video only: default true)",
 			cellWidth:
-				"number? (video only: px width of each cell, default 320, min 120, max 640 — clamped)",
+				"number? (video only: px width of each cell, default 480, min 120, max 640 — clamped)",
+			fullResolution:
+				"boolean? (video only: requires timestamps:[t], returns one native-resolution frame)",
 		},
 		run: async ({ editor, args }) => {
 			const id = requireString(args.id, "id");
@@ -3504,75 +3574,160 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				}
 			}
 
-			// video：离线抽帧拼联系表，采样点/去重与 preview.capture_sequence 同一套
-			const duration = asset.duration ?? 0;
-			if (!Number.isFinite(duration) || duration <= 0) {
-				throw new Error(`Video asset ${id} has no duration metadata`);
-			}
-			const times = resolveSequenceTimes({ args, durationSeconds: duration });
-			const dedupe = args.dedupe !== false;
-			const cellWidth = Math.round(
-				clampNumberArg({
-					value: args.cellWidth,
-					fallback: 320,
-					min: 120,
-					max: 640,
-				}),
-			);
+		// video：离线抽帧，采样点/去重与 preview.capture_sequence 同一套
+		const duration = asset.duration ?? 0;
+		if (!Number.isFinite(duration) || duration <= 0) {
+			throw new Error(`Video asset ${id} has no duration metadata`);
+		}
+		const fullResolution = args.fullResolution === true;
+		if (
+			fullResolution &&
+			(!Array.isArray(args.timestamps) || args.timestamps.length !== 1)
+		) {
+			throw new Error("fullResolution requires exactly one timestamp");
+		}
+		const times = resolveSequenceTimes({ args, durationSeconds: duration });
+		const dedupe = args.dedupe !== false;
+		const cellWidth = Math.round(
+			clampNumberArg({
+				value: args.cellWidth,
+				fallback: 480,
+				min: 120,
+				max: 640,
+			}),
+		);
 
-			const input = new Input({
-				source: new BlobSource(asset.file),
-				formats: ALL_FORMATS,
-			});
-			try {
-				const videoTrack = await input.getPrimaryVideoTrack();
-				if (!videoTrack) {
-					throw new Error("No video track found in the file");
-				}
-				if (!(await videoTrack.canDecode())) {
-					throw new Error(
-						`Video codec ${videoTrack.codec ?? "unknown"} cannot be decoded in this browser`,
-					);
-				}
-				const sink = new VideoSampleSink(videoTrack);
-				const cellHeight = Math.max(
-					1,
-					Math.round(
-						(cellWidth * videoTrack.displayHeight) / videoTrack.displayWidth,
-					),
+		const input = new Input({
+			source: new BlobSource(asset.file),
+			formats: ALL_FORMATS,
+		});
+		try {
+			const videoTrack = await input.getPrimaryVideoTrack();
+			if (!videoTrack) {
+				throw new Error("No video track found in the file");
+			}
+			if (!(await videoTrack.canDecode())) {
+				throw new Error(
+					`Video codec ${videoTrack.codec ?? "unknown"} cannot be decoded in this browser`,
 				);
-				const sampled: SequenceSampledFrame[] = [];
-				for (const time of times) {
-					const frame = await sink.getSample(
-						Math.min(time, Math.max(0, duration - 0.05)),
-					);
-					if (!frame) continue;
-					const cell = document.createElement("canvas");
-					cell.width = cellWidth;
-					cell.height = cellHeight;
-					const cellContext = cell.getContext("2d");
-					if (!cellContext) {
-						frame.close();
-						throw new Error("Failed to create cell canvas context");
-					}
-					try {
-						frame.draw(cellContext, 0, 0, cellWidth, cellHeight);
-					} finally {
-						frame.close();
-					}
-					sampled.push({
-						time,
-						canvas: cell,
-						signature: buildGraySignature({ source: cell }),
-					});
-				}
-
-				const kept = dedupeSequenceFrames({ sampled, dedupe });
-				const sheet = buildContactSheet({ frames: kept, cellWidth, cellHeight });
-				return { ...base, ...buildSequenceResult({ sheet, sampled, kept }) };
-			} finally {
-				input.dispose();
 			}
+			const sink = new VideoSampleSink(videoTrack);
+			if (fullResolution) {
+				const time = times[0];
+				const frame = await sink.getSample(
+					Math.min(time, Math.max(0, duration - 0.05)),
+				);
+				if (!frame) throw new Error("Could not decode video frame");
+				const canvas = document.createElement("canvas");
+				canvas.width = Math.max(1, videoTrack.displayWidth);
+				canvas.height = Math.max(1, videoTrack.displayHeight);
+				const context = canvas.getContext("2d");
+				if (!context) {
+					frame.close();
+					throw new Error("Failed to create full-resolution canvas context");
+				}
+				try {
+					frame.draw(context, 0, 0, canvas.width, canvas.height);
+				} finally {
+					frame.close();
+				}
+				return {
+					...base,
+					images: [{
+						dataUrl: canvas.toDataURL("image/jpeg", 0.85),
+						width: canvas.width,
+						height: canvas.height,
+						frames: [Number(time.toFixed(2))],
+					}],
+					sampled: 1,
+					kept: 1,
+					dropped: 0,
+					frames: [Number(time.toFixed(2))],
+				};
+			}
+			const cellHeight = Math.max(
+				1,
+				Math.round(
+					(cellWidth * videoTrack.displayHeight) / videoTrack.displayWidth,
+				),
+			);
+			const sampled: SequenceSampledFrame[] = [];
+			for (const time of times) {
+				const frame = await sink.getSample(
+					Math.min(time, Math.max(0, duration - 0.05)),
+				);
+				if (!frame) continue;
+				const cell = document.createElement("canvas");
+				cell.width = cellWidth;
+				cell.height = cellHeight;
+				const cellContext = cell.getContext("2d");
+				if (!cellContext) {
+					frame.close();
+					throw new Error("Failed to create cell canvas context");
+				}
+				try {
+					frame.draw(cellContext, 0, 0, cellWidth, cellHeight);
+				} finally {
+					frame.close();
+				}
+				sampled.push({
+					time,
+					canvas: cell,
+					signature: buildGraySignature({ source: cell }),
+				});
+			}
+
+			const kept = dedupeSequenceFrames({ sampled, dedupe });
+			const sheets = buildSequenceSheets({ frames: kept, cellWidth, cellHeight });
+			return { ...base, ...buildSequenceResult({ sheets, sampled, kept }) };
+		} finally {
+			input.dispose();
+		}
+	},
+	},
+
+	"media.read_audio": {
+		description:
+			"Sample an audio asset or video audio track like video frames without changing the timeline. Each sample window is at most 5 seconds: short ranges are covered contiguously and long ranges are sampled uniformly (default 8, max 24). With no sampleIndex, only plans windows without decoding. With sampleIndex, range-decodes just that window, skips it when silent, or returns its active part as a mono 16 kHz WAV data URL.",
+		args: {
+			id: "string (audio/video asset id)",
+			start: "seconds? (range start, default 0)",
+			end: "seconds? (range end, default asset duration)",
+			count: "number? (sample windows, default 8, max 24)",
+			sampleIndex: "number? (zero-based sample window to decode)",
+		},
+		run: async ({ editor, args }) => {
+			const id = requireString(args.id, "id");
+			const asset = editor.media.getAssets().find((item) => item.id === id);
+			if (!asset) throw new Error(`Media asset not found: ${id}`);
+			if (asset.type !== "audio" && asset.type !== "video") {
+				throw new Error(`Media asset ${id} has no readable audio`);
+			}
+			if (asset.type === "video" && asset.hasAudio === false) {
+				throw new Error(`Video asset ${id} has no audio track`);
+			}
+			const start =
+				args.start === undefined ? undefined : requireNumber(args.start, "start");
+			const end = args.end === undefined ? undefined : requireNumber(args.end, "end");
+			const count =
+				args.count === undefined ? undefined : requireNumber(args.count, "count");
+			const sampleIndex =
+				args.sampleIndex === undefined
+					? undefined
+					: requireNumber(args.sampleIndex, "sampleIndex");
+			const result = await readAudioForUnderstanding({
+				asset,
+				start,
+				end,
+				count,
+				sampleIndex,
+			});
+			return {
+				id: asset.id,
+				name: asset.name,
+				type: asset.type,
+				...result,
+			};
 		},
 	},
 
@@ -3840,16 +3995,16 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 	"preview.capture_sequence": {
 		description:
-			"Sample several frames across a time range in ONE call and return a single contact sheet: a grid of frames, each labelled with its timestamp. Near-identical consecutive frames are dropped by default (16×16 grayscale mean-absolute-difference), so static stretches collapse into one frame. Use this to understand a clip's structure cheaply; follow up with preview.capture when one moment needs full detail.",
+			"Sample frames across a time range in ONE call, drop near-identical consecutive frames, then return timestamped 2×2 contact sheets with at most 4 frames each. Defaults: 8 frames / 2 sheets, cell width 480, sheet long edge ≤2048. Use overview for structure, 12/24 frames for denser batches, and preview.capture for a single full-detail moment.",
 		args: {
 			start: "seconds? (default 0)",
 			end: "seconds? (default project duration)",
-			count: "number? (frames to sample before dedupe, default 9, max 24)",
+			count: "number? (frames to sample before dedupe, default 8, max 24)",
 			timestamps:
 				"number[]? (explicit sample times in seconds; overrides start/end/count)",
 			dedupe: "boolean? (default true)",
 			cellWidth:
-				"number? (px width of each cell, default 320, min 120, max 640 — clamped; for pixel-level detail use preview.capture with rect instead)",
+				"number? (px width of each cell, default 480, min 120, max 640 — clamped; for pixel-level detail use preview.capture with rect instead)",
 		},
 		run: async ({ editor, args }) => {
 			const project = editor.project.getActiveOrNull();
@@ -3868,16 +4023,16 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 
 			const times = resolveSequenceTimes({ args, durationSeconds });
 			const dedupe = args.dedupe !== false;
-			const cellWidth = Math.round(
-				clampNumberArg({
-					value: args.cellWidth,
-					fallback: 320,
-					min: 120,
-					max: 640,
-				}),
-			);
+		const cellWidth = Math.round(
+			clampNumberArg({
+				value: args.cellWidth,
+				fallback: 480,
+				min: 120,
+				max: 640,
+			}),
+		);
 
-			const { canvasSize, fps } = project.settings;
+		const { canvasSize, fps } = project.settings;
 			const renderTree = buildScene({
 				tracks,
 				mediaAssets: editor.media.getAssets(),
@@ -3932,11 +4087,11 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			}
 			renderer.dispose();
 
-			const kept = dedupeSequenceFrames({ sampled, dedupe });
-			const sheet = buildContactSheet({ frames: kept, cellWidth, cellHeight });
-			const missingMedia = collectMissingMediaRefs(editor);
-			return {
-				...buildSequenceResult({ sheet, sampled, kept }),
+		const kept = dedupeSequenceFrames({ sampled, dedupe });
+		const sheets = buildSequenceSheets({ frames: kept, cellWidth, cellHeight });
+		const missingMedia = collectMissingMediaRefs(editor);
+		return {
+			...buildSequenceResult({ sheets, sampled, kept }),
 				...(missingMedia.length > 0
 					? { warning: MISSING_MEDIA_WARNING, missingMedia }
 					: {}),

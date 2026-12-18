@@ -20,7 +20,7 @@ from uuid import uuid4
 from fastapi import WebSocket, WebSocketDisconnect
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
-from . import auth, db, fx_catalog, fx_render, route_judge, visual_judge
+from . import audio_understand, auth, db, fx_catalog, fx_render, route_judge, visual_judge
 # 注：fx_render 是内部渲染模块（HyperFrames 封装），agent 侧暴露的工具名为 add_media。
 
 logger = logging.getLogger("agent-gateway.bridge")
@@ -32,6 +32,10 @@ MAX_SEQUENCE_FRAMES = 24
 # supply_media_window 窗口时长硬上限（秒）。SKILL 指导 ≤1.5s 控制烘焙帧缓存内存，
 # 硬上限只防 agent 误传整段素材；与前端 registry.ts 的 MAX_SUPPLY_WINDOW_SECONDS 一致。
 MAX_SUPPLY_WINDOW_SECONDS = 5
+# 音频默认 8 个样本，静音过滤后每 4 段合成一次模型请求；每个样本 ≤5 秒。
+DEFAULT_AUDIO_SAMPLES = 8
+MAX_AUDIO_SAMPLES = 24
+AUDIO_BATCH_SIZE = 4
 COMMAND_TIMEOUTS: dict[str, float] = {
     "subtitles.transcribe": 900,
     "media.import": 600,
@@ -43,6 +47,8 @@ COMMAND_TIMEOUTS: dict[str, float] = {
     "preview.capture_sequence": 300,
     # 视频素材离线抽帧，长 GOP 的 4K 素材多次 seek 解码可能较慢
     "media.read": 300,
+    # 每个音频样本独立范围解码，压缩源的 seek/解码可能较慢
+    "media.read_audio": 300,
     # 浏览器转码窗口段 + 上传，4K 源解码转码较慢
     "media.supply_window": 300,
 }
@@ -123,7 +129,7 @@ def _error(message: str) -> dict:
 # 采样意图预设：把"看结构 / 看细节 / 看运动"的帧数与范围规则从 prompt 收进代码，
 # 模型只需声明目的，不再背 9~16 / 9~12 / 24 帧与 ±1s 这类数值。
 # 显式 count/timestamps 始终优先于预设。
-_SEQUENCE_PURPOSE_COUNTS = {"overview": 9, "detail": 12, "motion": 24}
+_SEQUENCE_PURPOSE_COUNTS = {"overview": 8, "detail": 12, "motion": 24}
 _MOTION_HALF_WINDOW_SECONDS = 1.0
 
 
@@ -201,6 +207,7 @@ _IMAGE_COMMAND_TOOLS = {
     "preview.capture": "get_preview_frame",
     "preview.capture_sequence": "get_preview_sequence",
     "media.read": "read_media",
+    "media.read_audio": "understand_audio",
     "html.preview": "preview_html",
 }
 
@@ -292,6 +299,35 @@ def build_editor_mcp_server(
             image_handles, pinned_handles | {handle}, MAX_IMAGE_HANDLES
         )
         return handle
+
+    def _image_content(result: dict):
+        """把单图/多图编辑器结果统一成 MCP 图片块与无 Base64 的元数据。"""
+        raw_images = (result or {}).get("images")
+        if not isinstance(raw_images, list):
+            raw_images = [result] if (result or {}).get("dataUrl") else []
+        handles, image_meta, blocks = [], [], []
+        for image in raw_images:
+            if not isinstance(image, dict):
+                raise ValueError("编辑器返回了无效图片")
+            data_url = image.get("dataUrl", "")
+            if not isinstance(data_url, str) or not data_url:
+                raise ValueError("编辑器返回的图片缺少 dataUrl")
+            base64_data = data_url.split(",", 1)[-1] if "," in data_url else data_url
+            mime = "image/png"
+            if data_url.startswith("data:") and ";" in data_url:
+                mime = data_url[5 : data_url.index(";")]
+            handle = _register_image(base64_data, mime)
+            handles.append(handle)
+            image_meta.append({
+                **{
+                    key: image[key]
+                    for key in ("width", "height", "frames")
+                    if key in image
+                },
+                "imageHandle": handle,
+            })
+            blocks.append({"type": "image", "data": base64_data, "mimeType": mime})
+        return handles, image_meta, blocks
 
     async def run(command: str, args: dict | None = None) -> dict:
         try:
@@ -435,7 +471,10 @@ def build_editor_mcp_server(
 
     @tool(
         "get_preview_sequence",
-        "一次调用在一个时间范围内抽样多帧，返回单张拼图：网格排列、每帧标注时间点。近同的相邻帧自动丢弃，静态段落压缩成一帧。用于低成本理解素材结构（这段视频发生了什么、场景切换在哪），需要看某一时刻的完整细节再调 get_preview_frame。长素材要拉大间隔：按 (end - start) / count 选一个合理步长，并向用户说明采样有多稀疏。",
+        "一次调用在一个时间范围内抽样多帧，去重后按每 4 帧返回一张 2×2 拼图，每帧标注时间点。"
+        "默认 8 帧返回 2 张图，单格默认 480px，整张长边不超过 2048px；12/24 帧返回 3/6 张。"
+        "静态段落会压缩，实际图片数随保留帧数减少。用于理解结构与运动；小字和细节改用 get_preview_frame。"
+        "长素材按 (end - start) / count 控制采样间隔，并向用户说明采样有多稀疏。",
         {
             "type": "object",
             "properties": {
@@ -450,11 +489,11 @@ def build_editor_mcp_server(
                 "purpose": {
                     "type": "string",
                     "enum": ["overview", "detail", "motion"],
-                    "description": "采样意图预设，免去手算帧数：overview 看结构（9 帧）、detail 看细节（12 帧）、motion 看运动过程（24 帧，并把 start/end 缩到区间中点 ±1s，需显式给目标区间）。显式 count/timestamps 优先于预设。",
+                    "description": "采样意图预设，免去手算帧数：overview 看结构（8 帧）、detail 看细节（12 帧）、motion 看运动过程（24 帧，并把 start/end 缩到区间中点 ±1s，需显式给目标区间）。显式 count/timestamps 优先于预设。",
                 },
                 "count": {
                     "type": "number",
-                    "description": "去重前抽样帧数（默认 9）。必须在 1~24 之间——超限会被拒绝而非截断；要更细就缩小 start/end 而不是加 count。",
+                    "description": "去重前抽样帧数（默认 8）。必须在 1~24 之间——超限会被拒绝而非截断；要更细就缩小 start/end 而不是加 count。",
                 },
                 "timestamps": {
                     "type": "array",
@@ -467,7 +506,7 @@ def build_editor_mcp_server(
                 },
                 "cellWidth": {
                     "type": "number",
-                    "description": "拼图每格像素宽，默认 320，允许 120~640（超出拒绝而非截断）。像素级细节请改用 get_preview_frame 加 rect。",
+                    "description": "拼图每格像素宽，默认 480，允许 120~640（超出拒绝而非截断）。像素级细节请改用 get_preview_frame 加 rect。",
                 },
             },
         },
@@ -518,32 +557,36 @@ def build_editor_mcp_server(
             )
         except Exception as e:
             return _error(str(e))
-        data_url = (result or {}).get("dataUrl", "")
-        base64_data = data_url.split(",", 1)[-1] if "," in data_url else data_url
-        mime = "image/png"
-        if data_url.startswith("data:") and ";" in data_url:
-            mime = data_url[5 : data_url.index(";")]
         meta = {
             k: result[k]
             for k in ("width", "height", "sampled", "kept", "dropped", "frames", "warning", "missingMedia")
             if k in (result or {})
         }
-        meta["imageHandle"] = _register_image(base64_data, mime)
+        try:
+            handles, image_meta, blocks = _image_content(result)
+        except Exception as e:
+            return _error(str(e))
+        if not handles:
+            return _error("编辑器未返回抽帧图片")
+        meta["imageHandles"] = handles
+        meta["images"] = image_meta
+        if len(handles) == 1:
+            meta["imageHandle"] = handles[0]
         return {
             "content": [
                 {"type": "text", "text": json.dumps(meta, ensure_ascii=False)},
-                {"type": "image", "data": base64_data, "mimeType": mime},
+                *blocks,
             ]
         }
 
     @tool(
         "read_media",
-        "按素材 id 读取已导入素材的视觉内容——不碰时间线。"
-        "图片返回图片本身；视频返回一张拼图（在指定时间范围抽帧，默认整段），"
-        "每帧标注时间点，默认丢弃近同帧——采样语义与 get_preview_sequence 相同，"
-        "要更细就缩小 start/end；音频无视觉内容，只返回元数据。素材 id 来自 "
-        "media.list、get_editor_state 的 mediaAssets，或用户消息开头的 \"我引用的素材\" "
-        "列表。查看素材库素材一律用本工具——绝不为了看一眼就把它插上时间线。",
+        "按素材 id 读取已导入素材的视觉内容——不碰时间线。图片返回图片本身；"
+        "视频默认抽 8 帧，去重后按每 4 帧返回一张 2×2 拼图，单格默认 480px、长边不超过 2048px；"
+        "要更细就缩小 start/end 或用 timestamps。fullResolution=true 且 timestamps 恰好一个时间点时，"
+        "返回素材原生分辨率单帧（可能很大，仅用于小字/UI/关键物体核对）。音频只返回元数据。"
+        "素材 id 来自 media.list、get_editor_state 的 mediaAssets 或用户引用列表。"
+        "查看素材库素材一律用本工具——绝不为了看一眼就把它插上时间线。",
         {
             "type": "object",
             "properties": {
@@ -562,11 +605,11 @@ def build_editor_mcp_server(
                 "purpose": {
                     "type": "string",
                     "enum": ["overview", "detail", "motion"],
-                    "description": "仅视频：采样意图预设，overview 看结构（9 帧）、detail 看细节（12 帧）、motion 看运动过程（24 帧并缩到区间中点 ±1s，需显式给 start/end）。显式 count/timestamps 优先。",
+                    "description": "仅视频：采样意图预设，overview 看结构（8 帧）、detail 看细节（12 帧）、motion 看运动过程（24 帧并缩到区间中点 ±1s，需显式给 start/end）。显式 count/timestamps 优先。",
                 },
                 "count": {
                     "type": "number",
-                    "description": "仅视频：去重前抽样帧数（默认 9，最多 24——超限拒绝）",
+                    "description": "仅视频：去重前抽样帧数（默认 8，最多 24——超限拒绝）",
                 },
                 "timestamps": {
                     "type": "array",
@@ -579,7 +622,11 @@ def build_editor_mcp_server(
                 },
                 "cellWidth": {
                     "type": "number",
-                    "description": "仅视频：拼图每格像素宽，默认 320，允许 120~640（超出拒绝）",
+                    "description": "仅视频：拼图每格像素宽，默认 480，允许 120~640（超出拒绝）",
+                },
+                "fullResolution": {
+                    "type": "boolean",
+                    "description": "仅视频：true 时要求 timestamps 恰好一个时间点，返回原生分辨率单帧",
                 },
             },
             "required": ["id"],
@@ -626,6 +673,11 @@ def build_editor_mcp_server(
                     f"cellWidth 必须在 120~640 之间（收到 {cell_width}）"
                 )
             payload["cellWidth"] = cell_width
+        full_resolution = args.get("fullResolution")
+        if full_resolution is not None:
+            if not isinstance(full_resolution, bool):
+                return _error("fullResolution 必须是布尔值")
+            payload["fullResolution"] = full_resolution
         try:
             result = await call_editor(session_id, "media.read", payload)
         except Exception as e:
@@ -648,20 +700,154 @@ def build_editor_mcp_server(
             )
             if k in (result or {})
         }
-        data_url = (result or {}).get("dataUrl", "")
-        if not data_url:
+        try:
+            handles, image_meta, blocks = _image_content(result)
+        except Exception as e:
+            return _error(str(e))
+        if not handles:
             return _text(meta)
-        base64_data = data_url.split(",", 1)[-1] if "," in data_url else data_url
-        mime = "image/png"
-        if data_url.startswith("data:") and ";" in data_url:
-            mime = data_url[5 : data_url.index(";")]
-        meta["imageHandle"] = _register_image(base64_data, mime)
+        meta["imageHandles"] = handles
+        meta["images"] = image_meta
+        if len(handles) == 1:
+            meta["imageHandle"] = handles[0]
         return {
             "content": [
                 {"type": "text", "text": json.dumps(meta, ensure_ascii=False)},
-                {"type": "image", "data": base64_data, "mimeType": mime},
+                *blocks,
             ]
         }
+
+    @tool(
+        "understand_audio",
+        "像视频抽帧一样理解音频素材或视频音轨，不修改时间线。每个音频样本最长 5 秒，"
+        "默认均匀抽 8 个窗口（最多 24 个）；短范围连续覆盖，长范围只抽样，绝不整段解码或全量送模。"
+        "静音样本跳过，其余样本按每 4 段合成一次 Qwen3.8-Omni 多音频请求，模型逐段回答。"
+        "返回 coverage、samples、batches 及样本的 batch 编号；默认 8 段全有声时只需 2 次模型调用。"
+        "coverage=sampled 时不能把样本结论当作全量结论；样本不足以回答就缩小 start/end 或提高 count 继续细化。"
+        "语音原文、说话人与语气、音乐、音效、环境声都可询问；question 写用户真正关心的问题。"
+        "素材 id 来自 media.list、get_editor_state 或用户引用列表。",
+        {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "音频或视频素材 id"},
+                "start": {"type": "number", "description": "素材自身时间轴起点（秒，默认 0）"},
+                "end": {"type": "number", "description": "素材自身时间轴终点（秒，默认素材时长）"},
+                "count": {
+                    "type": "number",
+                    "description": "采样窗口数（默认 8，最多 24）；每个窗口最长 5 秒",
+                },
+                "question": {
+                    "type": "string",
+                    "description": "可选关注点，例如转写语音、识别音效或判断音乐情绪",
+                },
+            },
+            "required": ["id"],
+        },
+    )
+    async def understand_audio(args):
+        asset_id = args.get("id")
+        if not isinstance(asset_id, str) or not asset_id:
+            return _error("缺少必填参数: id")
+        question = args.get("question", "")
+        if not isinstance(question, str):
+            return _error("question 必须是字符串")
+        payload = {"id": asset_id}
+        for key in ("start", "end"):
+            value = args.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                return _error(f"{key} 必须是数字")
+            payload[key] = value
+        if payload.get("start", 0) < 0:
+            return _error("start 不能小于 0")
+        if "end" in payload and payload["end"] <= payload.get("start", 0):
+            return _error("end 必须大于 start")
+        count = args.get("count", DEFAULT_AUDIO_SAMPLES)
+        if (
+            not isinstance(count, int)
+            or isinstance(count, bool)
+            or count < 1
+            or count > MAX_AUDIO_SAMPLES
+        ):
+            return _error(f"count 必须是 1~{MAX_AUDIO_SAMPLES} 的整数")
+        payload["count"] = count
+
+        try:
+            plan = await call_editor(session_id, "media.read_audio", payload)
+        except Exception as e:
+            return _error(f"音频采样规划失败: {e}")
+        windows = (plan or {}).get("windows")
+        if not isinstance(windows, list) or not windows:
+            return _error("编辑器未返回有效的音频采样窗口")
+        base = {
+            "id": plan.get("id", asset_id),
+            "name": plan.get("name"),
+            "type": plan.get("type"),
+            "range": plan.get("range"),
+            "coverage": plan.get("coverage"),
+            "sampled": len(windows),
+        }
+
+        samples = []
+        audible = []
+        for index, window in enumerate(windows):
+            try:
+                if not isinstance(window, dict):
+                    raise ValueError("无效采样窗口")
+                audio = await call_editor(
+                    session_id, "media.read_audio", {**payload, "sampleIndex": index}
+                )
+                sample = {"index": index, "window": window}
+                if (audio or {}).get("status") == "silent":
+                    samples.append({**sample, "status": "silent"})
+                    continue
+                segment = (audio or {}).get("segment")
+                if not isinstance(segment, dict):
+                    raise ValueError("编辑器未返回有效音频段")
+                start, end = float(segment["start"]), float(segment["end"])
+                data_url = (audio or {}).get("dataUrl", "")
+                if not isinstance(data_url, str) or not data_url.startswith("data:audio/wav;base64,"):
+                    raise ValueError("编辑器未返回 WAV 音频")
+                samples.append({**sample, "status": "ok", "start": start, "end": end})
+                audible.append({
+                    "index": index, "start": start, "end": end, "audio_data": data_url,
+                })
+            except Exception as e:
+                return _error(f"第 {index + 1} 个音频样本读取失败: {type(e).__name__}: {e}")
+
+        batches = []
+        for batch_index, offset in enumerate(range(0, len(audible), AUDIO_BATCH_SIZE)):
+            clips = audible[offset : offset + AUDIO_BATCH_SIZE]
+            try:
+                text = await audio_understand.understand(clips=clips, question=question)
+            except Exception as e:
+                return _error(f"第 {batch_index + 1} 批音频理解失败: {type(e).__name__}: {e}")
+            batches.append({
+                "index": batch_index,
+                "sampleIndices": [clip["index"] for clip in clips],
+                "text": text,
+            })
+            for clip in clips:
+                samples[clip["index"]]["batch"] = batch_index
+
+        result = {
+            **base,
+            "status": "ok",
+            "understood": len(audible),
+            "skippedSilent": len(windows) - len(audible),
+            "modelCalls": len(batches),
+            "samples": samples,
+            "batches": batches,
+        }
+        notes = []
+        if not audible:
+            notes.append("采样窗口均未检测到有效声音")
+        if base["coverage"] == "sampled":
+            notes.append("本次为均匀抽样，未覆盖样本间隔；不足时缩小 start/end 或提高 count")
+        if notes:
+            result["note"] = "；".join(notes)
+        return _text(result)
 
     @tool(
         "supply_media_window",
@@ -986,9 +1172,9 @@ def build_editor_mcp_server(
         "验收门禁——你自己的截图检查是初审，它是终审。"
         "图片来源：实时 code_render/活特效用 get_preview_frame/get_preview_sequence 获取"
         "画布合成图；活 HTML 离屏预览用 preview_html；固定素材用 add_media 的 frames/image。参考图先用 "
-        "read_media/get_preview_frame 读取——它们的 JSON 结果里有 imageHandle 字段；效果图"
+        "read_media/get_preview_frame 读取——JSON 的 imageHandles 包含全部图片句柄（单图也有 imageHandle）；效果图"
         "句柄传 imageHandles（1~4 个），任务涉及源图时其句柄传 referenceHandles（0~4 个）。"
-        "多段剪辑首次终审传 overviewTimestamps 覆盖全部需验收段落，服务端自动补入完整联系表；"
+        "多段剪辑首次终审传 overviewTimestamps 覆盖全部需验收段落，服务端自动补入多批四宫格；"
         "此时 imageHandles 只传 0~3 个细节图，不要把两批互不完整的证据分别当作整片终审。"
         "静态帧不能验证实际速率、同步播放或全程硬切，这些应另外核对时间线数据。"
         "参考图句柄一经在此使用即固定、永不淘汰，同一张参考图可锚定多轮迭代。"
@@ -1090,19 +1276,31 @@ def build_editor_mcp_server(
                 overview = await call_editor(session_id, "preview.capture_sequence", {
                     "timestamps": overview_stamps, "cellWidth": 640, "dedupe": False,
                 })
-                data_url = overview["dataUrl"]
-                header, b64_data = data_url.split(",", 1)
-                mime = header[5:].split(";", 1)[0]
-                if mime not in ("image/png", "image/jpeg", "image/webp"):
-                    raise ValueError("Unexpected overview image format")
-                result_images.insert(0, (base64.b64decode(b64_data, validate=True), mime))
+                raw_images = overview.get("images") or [overview]
+                overview_images = []
+                image_evidence = []
+                for image in raw_images:
+                    data_url = image["dataUrl"]
+                    header, b64_data = data_url.split(",", 1)
+                    mime = header[5:].split(";", 1)[0]
+                    if mime not in ("image/png", "image/jpeg", "image/webp"):
+                        raise ValueError("Unexpected overview image format")
+                    overview_images.append((base64.b64decode(b64_data, validate=True), mime))
+                    image_evidence.append({
+                        key: image[key]
+                        for key in ("width", "height", "frames")
+                        if key in image
+                    })
+                result_images[0:0] = overview_images
                 evidence = {
                     key: overview[key]
                     for key in ("sampled", "kept", "dropped", "frames", "warning", "missingMedia")
                     if key in overview
                 }
+                evidence["images"] = image_evidence
                 requirement = (
-                    f"效果图1是服务端刚抓取的时间线联系表，实际采样结果（frames 单位为秒）："
+                    f"效果图1~{len(overview_images)}是服务端刚抓取的时间线四宫格，"
+                    "images 中每项与效果图顺序一一对应，frames 单位为秒："
                     f"{json.dumps(evidence, ensure_ascii=False)}；后续效果图为补充细节。\n{requirement}"
                 )
             except Exception as e:
@@ -1146,6 +1344,7 @@ def build_editor_mcp_server(
             get_preview_frame,
             get_preview_sequence,
             read_media,
+            understand_audio,
             supply_media_window,
             judge_route_tool,
             judge_visual_tool,
