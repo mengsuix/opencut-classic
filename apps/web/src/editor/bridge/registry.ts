@@ -3056,16 +3056,27 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 			duration: "number? (seconds, 10-600, default 60)",
 			name: "string? (asset name, default '配乐 HHMMSS')",
 		},
-		run: async ({ editor, args }) =>
-			generateMusicToTimeline({
-				prompt: requireString(args.prompt, "prompt"),
-				duration: typeof args.duration === "number" ? args.duration : 60,
+		run: async ({ editor, args }) => {
+			const prompt = requireString(args.prompt, "prompt").trim();
+			if (!prompt) throw new Error("prompt must not be blank");
+			if (prompt.length > 1000) {
+				throw new Error("prompt must be at most 1000 characters");
+			}
+			const duration =
+				args.duration === undefined ? 60 : requireNumber(args.duration, "duration");
+			if (!Number.isInteger(duration) || duration < 10 || duration > 600) {
+				throw new Error("duration must be an integer between 10 and 600");
+			}
+			return generateMusicToTimeline({
+				prompt,
+				duration,
 				name:
 					typeof args.name === "string" && args.name
 						? args.name
 						: `配乐 ${new Date().toISOString().slice(11, 19).replace(/:/g, "")}`,
 				editor,
-			}),
+			});
+		},
 	},
 
 	"export.start": {

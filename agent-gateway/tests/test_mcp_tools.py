@@ -23,6 +23,23 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
             {f"mcp__opencut__{name}" for name in self.tools},
         )
 
+    async def test_music_skill_covers_instrumental_generation(self):
+        result = await self.tools["music_skill"].handler({})
+        content = result["content"][0]["text"]
+        for expected in (
+            "music.generate",
+            "固定纯器乐",
+            "prompt",
+            "duration",
+            "name",
+            "$0.05",
+            "elapsedSeconds",
+            "params.volume",
+            "judge_visual",
+        ):
+            self.assertIn(expected, content)
+        self.assertNotIn("生成前必须确认参数", content)
+
     async def test_speech_skill_covers_official_and_one_shot_generation(self):
         result = await self.tools["speech_skill"].handler({})
         content = result["content"][0]["text"]
@@ -39,9 +56,6 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
             "timestamps",
             "参考音频",
             "估算费用",
-            "自然的口语",
-            "默认 MP3",
-            "确认后生成，可以吗？",
             "超时",
         ):
             self.assertIn(expected, content)

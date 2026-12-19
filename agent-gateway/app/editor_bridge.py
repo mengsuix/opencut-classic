@@ -1322,8 +1322,7 @@ def build_editor_mcp_server(
     @tool(
         "music_skill",
         "配乐生成（music.generate）的 prompt 写作规范与示例。用户要配乐/背景音乐，或你要把一句"
-        "模糊需求完善成可用的配乐要求时，先读本工具再写 prompt。固定纯器乐，不接受歌词与人声。"
-        "生成前必须先向用户展示完整参数并取得明确确认，未确认不得调用 music.generate。",
+        "模糊需求完善成可用的配乐要求时，先读本工具再写 prompt。固定纯器乐，不接受歌词与人声。",
         {},
     )
     async def music_skill_tool(args):

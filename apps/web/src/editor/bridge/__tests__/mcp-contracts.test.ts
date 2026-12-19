@@ -40,6 +40,9 @@ const generateSpeechToTimeline = mock(async (_args: { text: string; referenceId?
 const speechVoices = { official: [{ id: "voice-1", title: "旁白", description: "", languages: ["zh"], sampleUrl: null, state: "trained", cloned: false }] };
 const listSpeechVoices = mock(async () => speechVoices);
 mock.module("@/services/speech/service", () => ({ generateSpeechToTimeline, listSpeechVoices }));
+const generatedMusic = { assetId: "music-1", name: "配乐", duration: 30, trackId: "audio-1", elapsedSeconds: 510 };
+const generateMusicToTimeline = mock(async (_args: { prompt: string; duration: number; name: string; editor: EditorCore }) => generatedMusic);
+mock.module("@/services/music/service", () => ({ generateMusicToTimeline }));
 let currentEditor: EditorCore;
 mock.module("@/core", () => ({
 	EditorCore: { getInstance: () => currentEditor },
@@ -429,6 +432,42 @@ describe("MCP method contracts", () => {
 			await expect(run("speech.generate", args)).rejects.toThrow();
 		}
 		expect(generateSpeechToTimeline).toHaveBeenCalledTimes(1);
+	});
+
+	test("generates instrumental music through MCP and validates paid generation arguments", async () => {
+		generateMusicToTimeline.mockClear();
+		const { run, editor } = fixture([]);
+		await expect(run("music.generate", {
+			prompt: "  极简钢琴与弦乐，80 BPM，平稳铺底  ",
+			duration: 30,
+			name: "片头配乐",
+		})).resolves.toEqual(generatedMusic);
+		expect(generateMusicToTimeline).toHaveBeenLastCalledWith({
+			prompt: "极简钢琴与弦乐，80 BPM，平稳铺底",
+			duration: 30,
+			name: "片头配乐",
+			editor,
+		});
+		await run("music.generate", { prompt: "轻松的企业配乐" });
+		expect(generateMusicToTimeline).toHaveBeenLastCalledWith({
+			prompt: "轻松的企业配乐",
+			duration: 60,
+			name: expect.stringMatching(/^配乐 \d{6}$/),
+			editor,
+		});
+		for (const args of [
+			{},
+			{ prompt: " " },
+			{ prompt: "乐".repeat(1001) },
+			{ prompt: "配乐", duration: 9 },
+			{ prompt: "配乐", duration: 601 },
+			{ prompt: "配乐", duration: 10.5 },
+			{ prompt: "配乐", duration: Number.NaN },
+			{ prompt: "配乐", duration: "60" },
+		]) {
+			await expect(run("music.generate", args)).rejects.toThrow();
+		}
+		expect(generateMusicToTimeline).toHaveBeenCalledTimes(2);
 	});
 
 	test("rejects a second mask before writing state", () => {
