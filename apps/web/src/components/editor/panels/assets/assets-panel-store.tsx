@@ -5,8 +5,6 @@ import {
 	ArrowRightDoubleIcon,
 	Folder03Icon,
 	MagicWand05Icon,
-	Mic01Icon,
-	MusicNote01Icon,
 	TextIcon,
 	Settings01Icon,
 	SlidersHorizontalIcon,
@@ -18,8 +16,6 @@ import { t } from "@/i18n";
 export const TAB_KEYS = [
 	"media",
 	"effects",
-	"music",
-	"speech",
 	"text",
 	"transitions",
 	"adjustment",
@@ -29,8 +25,6 @@ export const TAB_KEYS = [
 export const VISIBLE_TAB_KEYS = [
 	"media",
 	"effects",
-	"music",
-	"speech",
 	"text",
 	"transitions",
 	"settings",
@@ -49,18 +43,6 @@ export const tabs = {
 		icon: createHugeiconsIcon({ icon: Folder03Icon }),
 		get label() {
 			return t("assets.tabMedia");
-		},
-	},
-	music: {
-		icon: createHugeiconsIcon({ icon: MusicNote01Icon }),
-		get label() {
-			return t("assets.tabMusic");
-		},
-	},
-	speech: {
-		icon: createHugeiconsIcon({ icon: Mic01Icon }),
-		get label() {
-			return t("assets.tabSpeech");
 		},
 	},
 	text: {

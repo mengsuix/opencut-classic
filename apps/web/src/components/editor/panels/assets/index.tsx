@@ -8,8 +8,6 @@ import {
 import { TabBar } from "./tabbar";
 import { MediaView } from "./views/assets";
 import { SettingsView } from "./views/settings";
-import { MusicView } from "@/music/components/assets-view";
-import { SpeechView } from "@/speech/components/assets-view";
 import { TextView } from "@/text/components/assets-view";
 import { EffectsView } from "@/effects/components/assets-view";
 import { AdjustmentView } from "@/effects/components/adjustment-view";
@@ -20,8 +18,6 @@ export function AssetsPanel() {
 
 	const viewMap: Record<Tab, React.ReactNode> = {
 		media: <MediaView />,
-		music: <MusicView />,
-		speech: <SpeechView />,
 		text: <TextView />,
 		effects: <EffectsView />,
 		transitions: <TransitionsView />,
