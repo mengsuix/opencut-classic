@@ -158,52 +158,16 @@ function MessageList() {
 
 	return (
 		<ScrollArea className="min-h-0 flex-1">
-			<div className="flex flex-col gap-2 p-3">
+			<div className="flex min-h-full flex-col gap-2 p-3">
 				{loading && (
 					<div className="flex items-center justify-center py-6">
 						<Spinner className="size-5" />
 					</div>
 				)}
 				{!loading && messages.length === 0 && !streamingText && (
-					<div className="text-muted-foreground px-1 py-4 text-xs leading-relaxed">
-						<p className="text-foreground mb-2 font-medium">
-							我是你的 AI 剪辑助手，可以直接操作当前工程：
-						</p>
-						<ul className="list-disc space-y-1.5 pl-4">
-							<li>
-								<strong>基础剪辑：</strong>
-								分割、裁剪、移动、复制、删除、变速、冻结帧和轨道管理
-							</li>
-							<li>
-								<strong>文字与字幕：</strong>
-								添加/编辑文字、套用文字样式、音频转写并生成字幕
-							</li>
-							<li>
-								<strong>画面与动画：</strong>
-								特效、转场、蒙版、关键帧、画中画/分屏，以及自定义 HTML/Canvas
-								特效
-							</li>
-							<li>
-								<strong>音频处理：</strong>
-								生成配音、配乐和音效，分离视频原声、自动压低背景音乐
-							</li>
-							<li>
-								<strong>素材与工程：</strong>
-								查看和理解素材，管理素材与场景，调整画布、帧率和背景
-							</li>
-							<li>
-								<strong>导出与历史：</strong>
-								导出 MP4/WebM，撤销/重做、查看和回退编辑历史
-							</li>
-						</ul>
-						<p className="mt-3">
-							你可以引用素材、片段、画面区域或时间范围，也可以粘贴参考图片，再用自然语言描述需求。
-						</p>
-						<p className="mt-1.5">
-							在线生成配音、配乐或音效前，我会先与你确认内容和费用。暂不支持 AI
-							文生图或文生视频。
-						</p>
-					</div>
+					<p className="text-muted-foreground flex flex-1 items-center justify-center px-1 py-6 text-center text-xs">
+						嗨，我可以帮你做基础剪辑、生成特效，以及配音、配乐和音效。
+					</p>
 				)}
 				{messages.map((message) => (
 					<MessageBubble key={message.id} message={message} />
