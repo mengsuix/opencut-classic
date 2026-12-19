@@ -34,6 +34,12 @@ const deleteAsset = mock(async (_args: { projectId: string; id: string }) => {})
 const indexAsset = mock(async (_args: { projectId: string; mediaAsset: MediaAsset; indexed: boolean }) => {});
 mock.module("@/media/processing", () => ({ processMediaAssets: processAssets }));
 mock.module("@/services/storage/service", () => ({ storageService: { saveMediaAsset: saveAsset, deleteMediaAsset: deleteAsset, setMediaAssetIndexed: indexAsset } }));
+const generatedSpeech = { assetId: "speech-1", name: "配音", duration: 2.5, trackId: "audio-1" };
+const speechTimestamps = [{ text: "你好", start: 0, end: 0.5 }];
+const generateSpeechToTimeline = mock(async (_args: { text: string; referenceId?: string; referenceAudio?: File; referenceText?: string; voiceDescription?: string; language?: string; direction: string; format: "mp3" | "wav"; speed: number; includeTimestamps: boolean; name: string; editor: EditorCore }) => ({ ...generatedSpeech, ...(_args.includeTimestamps ? { timestamps: speechTimestamps } : {}) }));
+const speechVoices = { official: [{ id: "voice-1", title: "旁白", description: "", languages: ["zh"], sampleUrl: null, state: "trained", cloned: false }] };
+const listSpeechVoices = mock(async () => speechVoices);
+mock.module("@/services/speech/service", () => ({ generateSpeechToTimeline, listSpeechVoices }));
 let currentEditor: EditorCore;
 mock.module("@/core", () => ({
 	EditorCore: { getInstance: () => currentEditor },
@@ -322,6 +328,109 @@ describe("marks draft isolation", () => {
 });
 
 describe("MCP method contracts", () => {
+	test("lists speech voices for referenceId discovery", async () => {
+		listSpeechVoices.mockClear();
+		const { run } = fixture([]);
+		await expect(run("speech.list_voices")).resolves.toEqual(speechVoices);
+		expect(listSpeechVoices).toHaveBeenCalledTimes(1);
+	});
+
+	test("generates speech onto the timeline and validates paid generation arguments", async () => {
+		generateSpeechToTimeline.mockClear();
+		const { run, editor } = fixture([]);
+		await expect(run("speech.generate", {
+			text: "  你好，世界  ",
+			referenceId: " voice-1 ",
+			direction: "warm, reassuring",
+			format: "wav",
+			speed: 1.25,
+			includeTimestamps: true,
+			name: "开场旁白",
+		})).resolves.toEqual({ ...generatedSpeech, timestamps: speechTimestamps });
+		expect(generateSpeechToTimeline).toHaveBeenLastCalledWith({
+			text: "你好，世界",
+			referenceId: "voice-1",
+			direction: "warm, reassuring",
+			format: "wav",
+			speed: 1.25,
+			includeTimestamps: true,
+			name: "开场旁白",
+			editor,
+		});
+		await run("speech.generate", { text: "默认格式", referenceId: "voice-1" });
+		expect(generateSpeechToTimeline).toHaveBeenLastCalledWith({
+			text: "默认格式",
+			referenceId: "voice-1",
+			direction: "",
+			format: "mp3",
+			speed: 1,
+			includeTimestamps: false,
+			name: expect.stringMatching(/^配音 \d{6}$/),
+			editor,
+		});
+		for (const args of [
+			{ text: " ", referenceId: "voice-1" },
+			{ text: "旁白", referenceId: " " },
+			{ text: "旁白", referenceId: "voice-1", format: "ogg" },
+			{ text: "旁白", referenceId: "voice-1", speed: 0.4 },
+			{ text: "旁白", referenceId: "voice-1", speed: 2.1 },
+		]) {
+			await expect(run("speech.generate", args)).rejects.toThrow();
+		}
+		expect(generateSpeechToTimeline).toHaveBeenCalledTimes(2);
+	});
+
+	test("generates one-shot speech from a reference asset without creating a cloud voice", async () => {
+		generateSpeechToTimeline.mockClear();
+		const { run, editor } = fixture([]);
+		const audio = new File(["reference"], "reference.wav", { type: "audio/wav" });
+		editor.media.getAssets = () => [
+			{ id: "audio-ref", name: audio.name, type: "audio", duration: 12, file: audio } as MediaAsset,
+			{ id: "video-ref", name: "video", type: "video", duration: 12, file: new File(["video"], "video.mp4") } as MediaAsset,
+		];
+		await run("speech.generate", {
+			text: "单次参考音频配音",
+			referenceAssetId: "audio-ref",
+			referenceText: "这是参考音频的逐字稿。",
+		});
+		expect(generateSpeechToTimeline).toHaveBeenCalledWith(expect.objectContaining({
+			referenceAudio: audio,
+			referenceText: "这是参考音频的逐字稿。",
+		}));
+		expect(generateSpeechToTimeline.mock.calls[0][0]).not.toHaveProperty("referenceId");
+		for (const args of [
+			{ text: "缺少逐字稿", referenceAssetId: "audio-ref" },
+			{ text: "路径冲突", referenceId: "voice-1", referenceAssetId: "audio-ref", referenceText: "逐字稿" },
+			{ text: "缺少音色", referenceText: "逐字稿" },
+			{ text: "错误素材", referenceAssetId: "video-ref", referenceText: "逐字稿" },
+		]) {
+			await expect(run("speech.generate", args)).rejects.toThrow();
+		}
+		expect(generateSpeechToTimeline).toHaveBeenCalledTimes(1);
+	});
+
+	test("generates a stateless voice from a text description", async () => {
+		generateSpeechToTimeline.mockClear();
+		const { run, editor } = fixture([]);
+		await run("speech.generate", {
+			text: "文字设计音色",
+			voiceDescription: "soft gentle female narrator",
+			language: "en",
+		});
+		expect(generateSpeechToTimeline).toHaveBeenCalledWith(expect.objectContaining({
+			voiceDescription: "soft gentle female narrator",
+			language: "en",
+			editor,
+		}));
+		for (const args of [
+			{ text: "路径冲突", referenceId: "voice-1", voiceDescription: "soft voice" },
+			{ text: "缺少音色" },
+		]) {
+			await expect(run("speech.generate", args)).rejects.toThrow();
+		}
+		expect(generateSpeechToTimeline).toHaveBeenCalledTimes(1);
+	});
+
 	test("rejects a second mask before writing state", () => {
 		const { tracks, writes, run } = fixture([video("a")]);
 		const args = { trackId: "main", elementId: "a", maskType: "rectangle" };

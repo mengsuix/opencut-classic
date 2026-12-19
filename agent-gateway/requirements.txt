@@ -7,6 +7,7 @@ pydantic>=2
 Pillow>=10.1
 openai>=1.0
 httpx>=0.27
+msgpack>=1.0
 # COS：STS 临时密钥（编辑器直传）+ 预签名 URL（服务端交给 WaveSpeed 拉取）
 cos_python_sdk_v5==1.9.41
 qcloud-python-sts==3.1.6

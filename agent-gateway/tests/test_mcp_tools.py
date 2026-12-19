@@ -23,6 +23,27 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
             {f"mcp__opencut__{name}" for name in self.tools},
         )
 
+    async def test_speech_skill_covers_official_and_one_shot_generation(self):
+        result = await self.tools["speech_skill"].handler({})
+        content = result["content"][0]["text"]
+        for expected in (
+            "speech.list_voices",
+            "speech.generate",
+            "referenceAssetId",
+            "referenceText",
+            "voiceDescription",
+            "voice-design-1",
+            "不创建云端持久音色",
+            "speed",
+            "includeTimestamps",
+            "timestamps",
+            "参考音频",
+            "估算费用",
+            "超时",
+        ):
+            self.assertIn(expected, content)
+        self.assertNotIn("speech.clone_voice", content)
+
     def test_preview_and_fx_placement_change_categories(self):
         self.assertEqual(editor_bridge._classify_command("html.preview", {}), "read")
         self.assertEqual(editor_bridge._classify_command("fx.place", {"mode": "overlay"}), "added")

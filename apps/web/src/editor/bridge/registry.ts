@@ -43,6 +43,10 @@ import { buildScene } from "@/services/renderer/scene-builder";
 import type { AnyBaseNode } from "@/services/renderer/nodes/base-node";
 import { videoCache } from "@/services/video-cache/service";
 import { generateMusicToTimeline } from "@/services/music/service";
+import {
+	generateSpeechToTimeline,
+	listSpeechVoices,
+} from "@/services/speech/service";
 import { getCachedFontAtlas, loadFontAtlas, whenFontsSettled } from "@/fonts/google-fonts";
 import { SYSTEM_FONTS } from "@/fonts/system-fonts";
 import {
@@ -2952,6 +2956,94 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 				throw new Error("Media import produced no assets");
 			}
 			return { assets: imported };
+		},
+	},
+
+	"speech.list_voices": {
+		description:
+			"List Fish Audio official voices. Use a returned voice id as speech.generate referenceId, or use referenceAssetId + referenceText for one-shot voice matching without creating a cloud voice.",
+		run: () => listSpeechVoices(),
+	},
+
+	"speech.generate": {
+		description:
+			"Generate narration with the paid online Fish Audio s3-pro model, import it into the media library and insert it on an audio track at the playhead. Read speech_skill first. Choose exactly one voice mode: official referenceId, referenceAssetId + referenceText, or voiceDescription via stateless voice-design-1. No persistent cloud voice is created. Returns assetId, name, duration and trackId. When includeTimestamps is true, also returns word-level timestamps relative to the generated audio start.",
+		args: {
+			text: "string (narration text, max 20000 chars)",
+			referenceId: "string? (official voice id from speech.list_voices; mutually exclusive with other voice modes)",
+			referenceAssetId: "string? (audio asset id for one-shot voice matching; requires referenceText)",
+			referenceText: "string? (exact transcript of the reference audio, required with referenceAssetId)",
+			voiceDescription: "string? (voice design prompt such as 'soft gentle female narrator', max 2000 chars; mutually exclusive with other voice modes)",
+			language: "string? (BCP-47 hint for voiceDescription preview, default 'zh'; e.g. 'zh' or 'en')",
+			direction: "string? (tone/delivery direction, max 200 chars, default '')",
+			format: "'mp3' | 'wav'? (default mp3)",
+			speed: "number? (0.5-2.0 speaking rate, default 1)",
+			includeTimestamps: "boolean? (return word-level start/end/text timestamps, default false)",
+			name: "string? (asset name, default '配音 HHMMSS')",
+		},
+		run: async ({ editor, args }) => {
+			const text = requireString(args.text, "text").trim();
+			if (!text) throw new Error("text must not be blank");
+			const format =
+				args.format === undefined
+					? "mp3"
+					: requireString(args.format, "format");
+			if (format !== "mp3" && format !== "wav") {
+				throw new Error("format must be 'mp3' or 'wav'");
+			}
+			const speed = args.speed === undefined ? 1 : requireNumber(args.speed, "speed");
+			if (speed < 0.5 || speed > 2) {
+				throw new Error("speed must be between 0.5 and 2");
+			}
+			const referenceId =
+				typeof args.referenceId === "string" ? args.referenceId.trim() : "";
+			const referenceAssetId =
+				typeof args.referenceAssetId === "string" ? args.referenceAssetId.trim() : "";
+			const voiceDescription =
+				typeof args.voiceDescription === "string" ? args.voiceDescription.trim() : "";
+			const voiceModeCount = [referenceId, referenceAssetId, voiceDescription].filter(Boolean).length;
+			if (voiceModeCount !== 1) {
+				throw new Error("referenceId, referenceAssetId and voiceDescription require exactly one");
+			}
+			const options = {
+				text,
+				direction: typeof args.direction === "string" ? args.direction : "",
+				format,
+				speed,
+				includeTimestamps: args.includeTimestamps === true,
+				name:
+					typeof args.name === "string" && args.name
+						? args.name
+						: `配音 ${new Date().toISOString().slice(11, 19).replace(/:/g, "")}`,
+				editor,
+			};
+			if (voiceDescription) {
+				return generateSpeechToTimeline({
+					...options,
+					voiceDescription,
+					language:
+						typeof args.language === "string" && args.language.trim()
+							? args.language.trim()
+							: "zh",
+				});
+			}
+			if (referenceAssetId) {
+				const referenceText =
+					typeof args.referenceText === "string" ? args.referenceText.trim() : "";
+				if (!referenceText) throw new Error("referenceText is required");
+				const asset = editor.media
+					.getAssets()
+					.find((item) => item.id === referenceAssetId);
+				if (!asset || asset.type !== "audio") {
+					throw new Error(`Audio asset not found: ${referenceAssetId}`);
+				}
+				return generateSpeechToTimeline({
+					...options,
+					referenceAudio: asset.file,
+					referenceText,
+				});
+			}
+			return generateSpeechToTimeline({ ...options, referenceId });
 		},
 	},
 

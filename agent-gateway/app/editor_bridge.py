@@ -41,6 +41,8 @@ COMMAND_TIMEOUTS: dict[str, float] = {
     "media.import": 600,
     "fx.place": 600,
     "export.start": 1800,
+    # voice-design + TTS 各上限 180s，另留浏览器处理余量
+    "speech.generate": 480,
     # 在线配乐生成：WaveSpeed 轮询上限 900s，再加浏览器下载与入库
     "music.generate": 1200,
     # 批量抽帧逐帧离屏渲染，24 帧在复杂工程上可能超过默认 120s
@@ -1334,6 +1336,23 @@ def build_editor_mcp_server(
             return _error(f"配乐 skill 读取失败: {e}")
         return {"content": [{"type": "text", "text": content}]}
 
+    @tool(
+        "speech_skill",
+        "文本生语音（speech.list_voices / speech.generate）的完整使用指引。用户要配音、旁白，"
+        "用参考音频，或用“轻柔女声”等文字描述设计音色时先读本工具。支持官方 referenceId、"
+        "referenceAssetId + referenceText、voiceDescription 三种单次方式，不创建云端持久音色。",
+        {},
+    )
+    async def speech_skill_tool(args):
+        skill_path = (
+            Path(__file__).resolve().parent / "skills" / "speech-generation" / "SKILL.md"
+        )
+        try:
+            content = skill_path.read_text(encoding="utf-8")
+        except OSError as e:
+            return _error(f"配音 skill 读取失败: {e}")
+        return {"content": [{"type": "text", "text": content}]}
+
     return create_sdk_mcp_server(
         name="opencut",
         version="1.0.0",
@@ -1352,6 +1371,7 @@ def build_editor_mcp_server(
             preview_html_tool,
             fx_components_tool,
             music_skill_tool,
+            speech_skill_tool,
         ],
     )
 

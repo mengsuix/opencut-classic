@@ -140,10 +140,10 @@ WAVESPEED_MUSIC_TIMEOUT_SECONDS = float(
     os.environ.get("WAVESPEED_MUSIC_TIMEOUT_SECONDS", "900")
 )
 
-# 在线配音与声音克隆（Fish Audio）；模型固定在 fish_audio.py，前端不选择模型
+# 在线配音与单次参考音频（Fish Audio）；模型固定在 fish_audio.py，前端不选择模型
 FISH_API_KEY = os.environ.get("FISH_API_KEY", "")
 FISH_BASE_URL = os.environ.get("FISH_BASE_URL", "https://api.fish.audio").rstrip("/")
-FISH_CLONE_MAX_BYTES = 25 * 1024 * 1024
+FISH_REFERENCE_MAX_BYTES = 25 * 1024 * 1024
 
 COS_SECRET_ID = os.environ.get("COS_SECRET_ID", "")
 COS_SECRET_KEY = os.environ.get("COS_SECRET_KEY", "")

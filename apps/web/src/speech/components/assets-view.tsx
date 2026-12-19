@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, Plus, Settings2, Square } from "lucide-react";
+import { Download, Square } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,11 +34,18 @@ import {
 	type SpeechAudioFormat,
 	type SpeechVoice,
 } from "@/services/speech/service";
-import { CloneVoiceDialog } from "./clone-voice-dialog";
-import { ManageVoicesDialog } from "./manage-voices-dialog";
 
 const MAX_TEXT_LENGTH = 20_000;
 const VOICE_PREFERENCE_KEY = "opencut-speech-voice";
+const REFERENCE_VOICE_ID = "reference-audio";
+const DESIGN_VOICE_ID = "voice-design";
+
+function formatDuration({ seconds }: { seconds?: number }): string {
+	if (seconds == null) return "--:--";
+	const minutes = Math.floor(seconds / 60);
+	const remainder = Math.floor(seconds % 60);
+	return `${minutes}:${remainder.toString().padStart(2, "0")}`;
+}
 
 const TONE_PRESETS: Array<{
 	id: string;
@@ -76,8 +83,11 @@ export function SpeechView() {
 
 	const [text, setText] = useState("");
 	const [officialVoices, setOfficialVoices] = useState<SpeechVoice[]>([]);
-	const [clonedVoices, setClonedVoices] = useState<SpeechVoice[]>([]);
 	const [selectedVoiceId, setSelectedVoiceId] = useState("");
+	const [referenceAssetId, setReferenceAssetId] = useState("");
+	const [referenceText, setReferenceText] = useState("");
+	const [voiceDescription, setVoiceDescription] = useState("");
+	const [voiceLanguage, setVoiceLanguage] = useState("zh");
 	const [voicesLoading, setVoicesLoading] = useState(true);
 	const [voicesError, setVoicesError] = useState("");
 	const [toneId, setToneId] = useState("natural");
@@ -87,15 +97,12 @@ export function SpeechView() {
 	const [isGenerating, setIsGenerating] = useState(false);
 	const [isSaving, setIsSaving] = useState(false);
 	const [elapsedSeconds, setElapsedSeconds] = useState(0);
-	const [cloneOpen, setCloneOpen] = useState(false);
-	const [manageOpen, setManageOpen] = useState(false);
 	const abortRef = useRef<AbortController | null>(null);
 
-	const allVoices = useMemo(
-		() => [...officialVoices, ...clonedVoices],
-		[clonedVoices, officialVoices],
-	);
-	const selectedVoice = allVoices.find((voice) => voice.id === selectedVoiceId);
+	const isReferenceVoice = selectedVoiceId === REFERENCE_VOICE_ID;
+	const isDesignVoice = selectedVoiceId === DESIGN_VOICE_ID;
+	const selectedVoice = officialVoices.find((voice) => voice.id === selectedVoiceId);
+	const selectedReferenceAsset = audioAssets.find((asset) => asset.id === referenceAssetId);
 	const direction =
 		toneId === "custom"
 			? customDirection.trim()
@@ -107,6 +114,10 @@ export function SpeechView() {
 	const signature = JSON.stringify({
 		text: text.trim(),
 		selectedVoiceId,
+		referenceAssetId,
+		referenceText: referenceText.trim(),
+		voiceDescription: voiceDescription.trim(),
+		voiceLanguage,
 		direction,
 		format,
 	});
@@ -117,16 +128,15 @@ export function SpeechView() {
 		try {
 			const voices = await listSpeechVoices();
 			setOfficialVoices(voices.official);
-			setClonedVoices(voices.cloned);
 			setSelectedVoiceId((current) => {
-				const available = [...voices.official, ...voices.cloned];
-				if (available.some((voice) => voice.id === current)) return current;
+				if (current === REFERENCE_VOICE_ID || current === DESIGN_VOICE_ID) return current;
+				if (voices.official.some((voice) => voice.id === current)) return current;
 				const preferred = localStorage.getItem(VOICE_PREFERENCE_KEY);
 				return (
-					available.find(
+					voices.official.find(
 						(voice) => voice.id === preferred && voice.state === "trained",
 					)?.id ??
-					available.find((voice) => voice.state === "trained")?.id ??
+					voices.official.find((voice) => voice.state === "trained")?.id ??
 					""
 				);
 			});
@@ -170,7 +180,10 @@ export function SpeechView() {
 
 	const handleGenerate = async () => {
 		const trimmedText = text.trim();
-		if (!trimmedText || !selectedVoiceId) return;
+		const hasOfficialVoice = !isReferenceVoice && !isDesignVoice && selectedVoice?.state === "trained";
+		const hasReferenceAudio = isReferenceVoice && selectedReferenceAsset && referenceText.trim();
+		const hasVoiceDescription = isDesignVoice && voiceDescription.trim();
+		if (!trimmedText || (!hasOfficialVoice && !hasReferenceAudio && !hasVoiceDescription)) return;
 		const controller = new AbortController();
 		abortRef.current = controller;
 		setElapsedSeconds(0);
@@ -178,7 +191,11 @@ export function SpeechView() {
 		try {
 			const generated = await generateSpeech({
 				text: trimmedText,
-				referenceId: selectedVoiceId,
+				referenceId: isReferenceVoice || isDesignVoice ? undefined : selectedVoiceId,
+				referenceAudio: isReferenceVoice ? selectedReferenceAsset?.file : undefined,
+				referenceText: isReferenceVoice ? referenceText.trim() : undefined,
+				voiceDescription: isDesignVoice ? voiceDescription.trim() : undefined,
+				language: isDesignVoice ? voiceLanguage : undefined,
 				direction,
 				format,
 				signal: controller.signal,
@@ -187,7 +204,11 @@ export function SpeechView() {
 				blob: generated.blob,
 				url: URL.createObjectURL(generated.blob),
 				name: t("assets.speechAssetName", {
-					voice: selectedVoice?.title ?? t("assets.speechDefaultName"),
+					voice: isReferenceVoice
+						? (selectedReferenceAsset?.name ?? t("assets.speechDefaultName"))
+						: isDesignVoice
+							? voiceDescription.trim().slice(0, 24)
+							: (selectedVoice?.title ?? t("assets.speechDefaultName")),
 					time: timestamp(),
 				}),
 				extension: generated.extension,
@@ -240,24 +261,6 @@ export function SpeechView() {
 		toast.success(t("assets.speechAdded"));
 	};
 
-	const handleVoiceCreated = (voice: SpeechVoice) => {
-		setClonedVoices((current) => [voice, ...current]);
-		setSelectedVoiceId(voice.id);
-	};
-
-	const handleVoiceUpdated = (voice: SpeechVoice) => {
-		setClonedVoices((current) =>
-			current.map((candidate) => (candidate.id === voice.id ? voice : candidate)),
-		);
-	};
-
-	const handleVoiceDeleted = (voiceId: string) => {
-		setClonedVoices((current) => current.filter((voice) => voice.id !== voiceId));
-		if (selectedVoiceId === voiceId) {
-			setSelectedVoiceId(officialVoices[0]?.id ?? "");
-		}
-	};
-
 	return (
 		<PanelView title={t("assets.speechPanelTitle")} contentClassName="px-3 pb-5">
 			<div className="flex flex-col gap-4">
@@ -295,56 +298,100 @@ export function SpeechView() {
 					<Select
 						value={selectedVoiceId}
 						onValueChange={setSelectedVoiceId}
-						disabled={voicesLoading || allVoices.length === 0}
-					>
-						<SelectTrigger className="w-full" aria-label={t("assets.speechVoiceLabel")}>
-							<SelectValue
-								placeholder={
-									voicesLoading
-										? t("assets.speechVoicesLoading")
-										: t("assets.speechSelectVoice")
-								}
-							/>
-						</SelectTrigger>
-						<SelectContent>
-							{officialVoices.length > 0 && (
-								<SelectGroup>
-									<SelectLabel>{t("assets.speechOfficialVoices")}</SelectLabel>
-									{officialVoices.map((voice) => (
-										<SelectItem key={voice.id} value={voice.id}>
-											{voice.title}
-										</SelectItem>
-									))}
-								</SelectGroup>
-							)}
-							{clonedVoices.length > 0 && (
-								<SelectGroup>
-									<SelectLabel>{t("assets.speechMyVoices")}</SelectLabel>
-									{clonedVoices.map((voice) => (
-										<SelectItem
-											key={voice.id}
-											value={voice.id}
-											disabled={voice.state !== "trained"}
-										>
-											{voice.title}
-											{voice.state !== "trained" &&
-												` · ${t("assets.speechVoiceUnavailable")}`}
-										</SelectItem>
-									))}
-								</SelectGroup>
-							)}
-						</SelectContent>
-					</Select>
-					<div className="flex gap-2">
-						<Button variant="outline" size="sm" onClick={() => setCloneOpen(true)}>
-							<Plus /> {t("assets.speechCloneAction")}
-						</Button>
-						{clonedVoices.length > 0 && (
-							<Button variant="ghost" size="sm" onClick={() => setManageOpen(true)}>
-								<Settings2 /> {t("assets.speechManageAction")}
-							</Button>
+					disabled={voicesLoading}
+				>
+					<SelectTrigger className="w-full" aria-label={t("assets.speechVoiceLabel")}>
+						<SelectValue
+							placeholder={
+								voicesLoading
+									? t("assets.speechVoicesLoading")
+									: t("assets.speechSelectVoice")
+							}
+						/>
+					</SelectTrigger>
+					<SelectContent>
+						{officialVoices.length > 0 && (
+							<SelectGroup>
+								<SelectLabel>{t("assets.speechOfficialVoices")}</SelectLabel>
+								{officialVoices.map((voice) => (
+									<SelectItem key={voice.id} value={voice.id}>
+										{voice.title}
+									</SelectItem>
+								))}
+							</SelectGroup>
 						)}
+						<SelectItem value={REFERENCE_VOICE_ID}>
+							{t("assets.speechReferenceVoice")}
+						</SelectItem>
+						<SelectItem value={DESIGN_VOICE_ID}>
+							{t("assets.speechDesignVoice")}
+						</SelectItem>
+					</SelectContent>
+				</Select>
+				{isReferenceVoice && (
+					<div className="flex flex-col gap-2 rounded-md border p-3">
+						<Label>{t("assets.speechReferenceAudio")}</Label>
+						<Select value={referenceAssetId} onValueChange={setReferenceAssetId}>
+							<SelectTrigger className="w-full" aria-label={t("assets.speechReferenceAudio")}>
+								<SelectValue placeholder={t("assets.speechSelectAudio")} />
+							</SelectTrigger>
+							<SelectContent>
+								{audioAssets.map((asset) => (
+									<SelectItem key={asset.id} value={asset.id}>
+										{asset.name} · {formatDuration({ seconds: asset.duration })}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+						{selectedReferenceAsset?.url && (
+							// eslint-disable-next-line jsx-a11y/media-has-caption -- 用户导入的参考音频没有字幕轨
+							<audio
+								controls
+								src={selectedReferenceAsset.url}
+								className="h-9 w-full"
+								aria-label={t("assets.speechReferencePreview")}
+							/>
+						)}
+						<Label htmlFor="speech-reference-text">{t("assets.speechReferenceTextLabel")}</Label>
+						<Textarea
+							id="speech-reference-text"
+							value={referenceText}
+							onChange={(event) => setReferenceText(event.target.value)}
+							placeholder={t("assets.speechReferenceTextPlaceholder")}
+							maxLength={MAX_TEXT_LENGTH}
+							className="min-h-[100px] resize-y"
+						/>
+						<p className="text-muted-foreground text-xs leading-relaxed">
+							{t("assets.speechReferenceHint")}
+						</p>
 					</div>
+				)}
+				{isDesignVoice && (
+					<div className="flex flex-col gap-2 rounded-md border p-3">
+						<Label htmlFor="speech-voice-description">{t("assets.speechVoiceDescriptionLabel")}</Label>
+						<Textarea
+							id="speech-voice-description"
+							value={voiceDescription}
+							onChange={(event) => setVoiceDescription(event.target.value)}
+							placeholder={t("assets.speechVoiceDescriptionPlaceholder")}
+							maxLength={2000}
+							className="min-h-[100px] resize-y"
+						/>
+						<Label>{t("assets.speechVoiceLanguageLabel")}</Label>
+						<Select value={voiceLanguage} onValueChange={setVoiceLanguage}>
+							<SelectTrigger className="w-full">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="zh">中文</SelectItem>
+								<SelectItem value="en">English</SelectItem>
+							</SelectContent>
+						</Select>
+						<p className="text-muted-foreground text-xs leading-relaxed">
+							{t("assets.speechDesignHint")}
+						</p>
+					</div>
+				)}
 					{selectedVoice?.sampleUrl && (
 						// eslint-disable-next-line jsx-a11y/media-has-caption -- 音色试听为纯音频，没有字幕轨
 						<audio
@@ -420,7 +467,9 @@ export function SpeechView() {
 							isGenerating ||
 							!text.trim() ||
 							!selectedVoiceId ||
-							selectedVoice?.state !== "trained"
+							(!isReferenceVoice && !isDesignVoice && selectedVoice?.state !== "trained") ||
+							(isReferenceVoice && (!selectedReferenceAsset || !referenceText.trim())) ||
+							(isDesignVoice && !voiceDescription.trim())
 						}
 					>
 						{isGenerating && <Spinner className="size-4" />}
@@ -488,22 +537,6 @@ export function SpeechView() {
 					</div>
 				)}
 			</div>
-
-			<CloneVoiceDialog
-				key={cloneOpen ? "clone-open" : "clone-closed"}
-				open={cloneOpen}
-				onOpenChange={setCloneOpen}
-				audioAssets={audioAssets}
-				onCreated={handleVoiceCreated}
-			/>
-			<ManageVoicesDialog
-				key={manageOpen ? "manage-open" : "manage-closed"}
-				open={manageOpen}
-				onOpenChange={setManageOpen}
-				voices={clonedVoices}
-				onUpdated={handleVoiceUpdated}
-				onDeleted={handleVoiceDeleted}
-			/>
 		</PanelView>
 	);
 }

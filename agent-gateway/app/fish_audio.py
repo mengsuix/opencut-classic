@@ -1,9 +1,13 @@
-"""Fish Audio 语音合成与音色管理。模型选择固定在服务端，不暴露给编辑器。"""
+"""Fish Audio 官方音色列表与语音合成。模型选择固定在服务端，不暴露给编辑器。"""
 
 import asyncio
+import base64
+import binascii
+import json
 import logging
 
 import httpx
+import msgpack
 
 from . import config
 
@@ -11,7 +15,6 @@ logger = logging.getLogger("agent-gateway.fish-audio")
 
 _REQUEST_TIMEOUT_SECONDS = 30
 _TTS_TIMEOUT_SECONDS = 180
-_CLONE_TIMEOUT_SECONDS = 120
 _MAX_RATE_LIMIT_RETRIES = 2
 
 
@@ -84,97 +87,22 @@ def _voice(entity: dict, *, cloned: bool) -> dict:
 
 
 async def list_voices() -> dict:
-    params_official = {"page_size": 30, "page_number": 1, "sort_by": "score"}
-    params_cloned = {
-        "self": "true",
-        "page_size": 100,
-        "page_number": 1,
-        "sort_by": "created_at",
-    }
     async with httpx.AsyncClient() as client:
-        official_response, cloned_response = await asyncio.gather(
-            client.get(
-                f"{config.FISH_BASE_URL}/model",
-                headers=_headers(),
-                params=params_official,
-                timeout=_REQUEST_TIMEOUT_SECONDS,
-            ),
-            client.get(
-                f"{config.FISH_BASE_URL}/model",
-                headers=_headers(),
-                params=params_cloned,
-                timeout=_REQUEST_TIMEOUT_SECONDS,
-            ),
-        )
-    for response in (official_response, cloned_response):
-        if response.status_code != 200:
-            raise _response_error(response, action="获取音色列表")
-    official = [
-        _voice(item, cloned=False)
-        for item in official_response.json().get("items", [])
-        if item.get("type") == "tts"
-    ]
-    cloned = [
-        _voice(item, cloned=True)
-        for item in cloned_response.json().get("items", [])
-        if item.get("type") == "tts"
-    ]
-    cloned_ids = {voice["id"] for voice in cloned}
-    return {
-        "official": [voice for voice in official if voice["id"] not in cloned_ids],
-        "cloned": cloned,
-    }
-
-
-async def create_voice(
-    *, title: str, audio: bytes, filename: str, content_type: str
-) -> dict:
-    async with httpx.AsyncClient() as client:
-        response = await _request_with_rate_limit_retry(
-            client,
-            "POST",
+        response = await client.get(
             f"{config.FISH_BASE_URL}/model",
             headers=_headers(),
-            data={
-                "type": "tts",
-                "title": title,
-                "train_mode": "fast",
-                "visibility": "private",
-                "generate_sample": "false",
-            },
-            files={"voices": (filename, audio, content_type)},
-            timeout=_CLONE_TIMEOUT_SECONDS,
-        )
-    if response.status_code != 201:
-        raise _response_error(response, action="创建音色")
-    voice = _voice(response.json(), cloned=True)
-    if not voice["id"]:
-        raise FishAudioError("创建音色成功，但未返回音色 ID")
-    return voice
-
-
-async def rename_voice(*, voice_id: str, title: str) -> dict:
-    async with httpx.AsyncClient() as client:
-        response = await client.patch(
-            f"{config.FISH_BASE_URL}/model/{voice_id}",
-            headers=_headers(),
-            json={"title": title},
+            params={"page_size": 30, "page_number": 1, "sort_by": "score"},
             timeout=_REQUEST_TIMEOUT_SECONDS,
         )
     if response.status_code != 200:
-        raise _response_error(response, action="重命名音色")
-    return _voice(response.json(), cloned=True)
-
-
-async def delete_voice(*, voice_id: str) -> None:
-    async with httpx.AsyncClient() as client:
-        response = await client.delete(
-            f"{config.FISH_BASE_URL}/model/{voice_id}",
-            headers=_headers(),
-            timeout=_REQUEST_TIMEOUT_SECONDS,
-        )
-    if response.status_code not in (200, 204):
-        raise _response_error(response, action="删除音色")
+        raise _response_error(response, action="获取音色列表")
+    return {
+        "official": [
+            _voice(item, cloned=False)
+            for item in response.json().get("items", [])
+            if item.get("type") == "tts"
+        ]
+    }
 
 
 def build_tts_text(*, text: str, direction: str = "") -> str:
@@ -182,22 +110,78 @@ def build_tts_text(*, text: str, direction: str = "") -> str:
     return f"[{direction}]\n{text}" if direction else text
 
 
+def _tts_payload(
+    *,
+    text: str,
+    reference_id: str | None,
+    direction: str,
+    audio_format: str,
+    speed: float,
+) -> dict:
+    return {
+        "text": build_tts_text(text=text, direction=direction),
+        **({"reference_id": reference_id} if reference_id else {}),
+        "format": audio_format,
+        "latency": "normal",
+        "prosody": {"speed": speed},
+    }
+
+
+def _parse_timestamp_stream(body: str) -> tuple[bytes, list[dict]]:
+    audio_chunks: list[bytes] = []
+    snapshots: dict[int, dict] = {}
+    try:
+        for block in body.replace("\r\n", "\n").split("\n\n"):
+            data = "\n".join(
+                line.removeprefix("data:").strip()
+                for line in block.splitlines()
+                if line.startswith("data:")
+            )
+            if not data:
+                continue
+            event = json.loads(data)
+            audio_base64 = event.get("audio_base64")
+            if isinstance(audio_base64, str) and audio_base64:
+                audio_chunks.append(base64.b64decode(audio_base64, validate=True))
+            if event.get("alignment") is not None:
+                snapshots[int(event["chunk_seq"])] = event
+
+        timestamps = []
+        for chunk_seq in sorted(snapshots):
+            event = snapshots[chunk_seq]
+            offset = float(event["chunk_audio_offset_sec"])
+            for segment in event["alignment"]["segments"]:
+                timestamps.append({
+                    "text": str(segment["text"]),
+                    "start": float(segment["start"]) + offset,
+                    "end": float(segment["end"]) + offset,
+                })
+        return b"".join(audio_chunks), timestamps
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError, binascii.Error) as error:
+        raise FishAudioError("语音服务返回了无效的时间戳数据") from error
+
+
 async def synthesize(
-    *, text: str, reference_id: str, direction: str = "", audio_format: str = "mp3"
+    *,
+    text: str,
+    reference_id: str,
+    direction: str = "",
+    audio_format: str = "mp3",
+    speed: float = 1.0,
 ) -> tuple[bytes, str]:
-    directed_text = build_tts_text(text=text, direction=direction)
     async with httpx.AsyncClient() as client:
         response = await _request_with_rate_limit_retry(
             client,
             "POST",
             f"{config.FISH_BASE_URL}/v1/tts",
             headers={**_headers(), "model": "s3-pro"},
-            json={
-                "text": directed_text,
-                "reference_id": reference_id,
-                "format": audio_format,
-                "latency": "normal",
-            },
+            json=_tts_payload(
+                text=text,
+                reference_id=reference_id,
+                direction=direction,
+                audio_format=audio_format,
+                speed=speed,
+            ),
             timeout=_TTS_TIMEOUT_SECONDS,
         )
     if response.status_code != 200:
@@ -206,3 +190,154 @@ async def synthesize(
     if not content_type.startswith("audio/") or not response.content:
         raise FishAudioError("语音服务未返回有效音频")
     return response.content, content_type
+
+
+async def synthesize_with_timestamps(
+    *,
+    text: str,
+    reference_id: str,
+    direction: str = "",
+    audio_format: str = "mp3",
+    speed: float = 1.0,
+) -> tuple[bytes, str, list[dict]]:
+    async with httpx.AsyncClient() as client:
+        response = await _request_with_rate_limit_retry(
+            client,
+            "POST",
+            f"{config.FISH_BASE_URL}/v1/tts/stream/with-timestamp",
+            headers={**_headers(), "model": "s3-pro"},
+            json=_tts_payload(
+                text=text,
+                reference_id=reference_id,
+                direction=direction,
+                audio_format=audio_format,
+                speed=speed,
+            ),
+            timeout=_TTS_TIMEOUT_SECONDS,
+        )
+    if response.status_code != 200:
+        raise _response_error(response, action="生成带时间戳的配音")
+    audio, timestamps = _parse_timestamp_stream(response.text)
+    if not audio:
+        raise FishAudioError("语音服务未返回有效音频")
+    content_type = "audio/mpeg" if audio_format == "mp3" else "audio/wav"
+    return audio, content_type, timestamps
+
+
+async def _request_zero_shot(
+    *,
+    text: str,
+    reference_audio: bytes,
+    reference_text: str,
+    direction: str,
+    audio_format: str,
+    speed: float,
+    with_timestamps: bool,
+) -> httpx.Response:
+    payload = _tts_payload(
+        text=text,
+        reference_id=None,
+        direction=direction,
+        audio_format=audio_format,
+        speed=speed,
+    )
+    payload["references"] = [{"audio": reference_audio, "text": reference_text}]
+    endpoint = "/v1/tts/stream/with-timestamp" if with_timestamps else "/v1/tts"
+    async with httpx.AsyncClient() as client:
+        response = await _request_with_rate_limit_retry(
+            client,
+            "POST",
+            f"{config.FISH_BASE_URL}{endpoint}",
+            headers={
+                **_headers(),
+                "model": "s3-pro",
+                "Content-Type": "application/msgpack",
+            },
+            content=msgpack.packb(payload, use_bin_type=True),
+            timeout=_TTS_TIMEOUT_SECONDS,
+        )
+    if response.status_code != 200:
+        raise _response_error(response, action="生成参考音频配音")
+    return response
+
+
+async def synthesize_zero_shot(
+    *,
+    text: str,
+    reference_audio: bytes,
+    reference_text: str,
+    direction: str = "",
+    audio_format: str = "mp3",
+    speed: float = 1.0,
+) -> tuple[bytes, str]:
+    response = await _request_zero_shot(
+        text=text,
+        reference_audio=reference_audio,
+        reference_text=reference_text,
+        direction=direction,
+        audio_format=audio_format,
+        speed=speed,
+        with_timestamps=False,
+    )
+    content_type = response.headers.get("content-type", "").split(";", 1)[0]
+    if not content_type.startswith("audio/") or not response.content:
+        raise FishAudioError("语音服务未返回有效音频")
+    return response.content, content_type
+
+
+async def synthesize_zero_shot_with_timestamps(
+    *,
+    text: str,
+    reference_audio: bytes,
+    reference_text: str,
+    direction: str = "",
+    audio_format: str = "mp3",
+    speed: float = 1.0,
+) -> tuple[bytes, str, list[dict]]:
+    response = await _request_zero_shot(
+        text=text,
+        reference_audio=reference_audio,
+        reference_text=reference_text,
+        direction=direction,
+        audio_format=audio_format,
+        speed=speed,
+        with_timestamps=True,
+    )
+    audio, timestamps = _parse_timestamp_stream(response.text)
+    if not audio:
+        raise FishAudioError("语音服务未返回有效音频")
+    content_type = "audio/mpeg" if audio_format == "mp3" else "audio/wav"
+    return audio, content_type, timestamps
+
+
+async def design_voice(*, instruction: str, language: str | None) -> tuple[bytes, str]:
+    chinese = bool(language and language.lower().startswith("zh"))
+    preview_text = (
+        "你好，这是一段清晰自然的声音示例，很高兴为你朗读。"
+        if chinese
+        else "Hello, this is a clear and natural voice sample."
+    )
+    async with httpx.AsyncClient() as client:
+        response = await _request_with_rate_limit_retry(
+            client,
+            "POST",
+            f"{config.FISH_BASE_URL}/v1/voice-design",
+            headers={**_headers(), "model": "voice-design-1"},
+            json={
+                "instruction": instruction,
+                "reference_text": preview_text,
+                "language": language,
+                "n": 1,
+            },
+            timeout=_TTS_TIMEOUT_SECONDS,
+        )
+    if response.status_code != 200:
+        raise _response_error(response, action="设计音色")
+    try:
+        candidate = response.json()["candidates"][0]
+        audio = base64.b64decode(candidate["audio_base64"], validate=True)
+    except (ValueError, TypeError, KeyError, IndexError, binascii.Error) as error:
+        raise FishAudioError("语音服务未返回有效的候选音色") from error
+    if not audio:
+        raise FishAudioError("语音服务未返回有效的候选音色")
+    return audio, candidate.get("text") or preview_text
