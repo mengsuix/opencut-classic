@@ -39,6 +39,9 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
             "timestamps",
             "参考音频",
             "估算费用",
+            "自然的口语",
+            "默认 MP3",
+            "确认后生成，可以吗？",
             "超时",
         ):
             self.assertIn(expected, content)
