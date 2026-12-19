@@ -382,10 +382,10 @@ function InputArea() {
 	};
 
 	return (
-		<div className="shrink-0 border-t px-3 pt-2 pb-4">
+		<div className="shrink-0 border-t px-3 pt-2 pb-16">
 			<ReferenceChips />
 			<AttachmentPreviews />
-			<div className="flex items-end gap-2">
+			<div className="border-input bg-accent focus-within:border-primary focus-within:ring-primary/10 relative rounded-xl border shadow-sm focus-within:ring-2 dark:bg-input/30">
 				<Textarea
 					value={input}
 					onChange={(e) => setInput({ value: e.target.value })}
@@ -407,14 +407,14 @@ function InputArea() {
 						}
 					}}
 					placeholder="描述你想做的剪辑..."
-					className="max-h-60 min-h-24 flex-1 resize-none text-sm [field-sizing:content]"
+					className="max-h-60 min-h-24 resize-none rounded-xl border-0 bg-transparent px-3 pt-3 pb-12 text-sm shadow-none focus-visible:border-0 [field-sizing:content] dark:bg-transparent"
 					rows={4}
 				/>
 				{sending ? (
 					<Button
 						variant="secondary"
 						size="icon"
-						className="h-9 w-9 shrink-0"
+						className="absolute right-2 bottom-2 h-8 w-8 rounded-lg"
 						onClick={abort}
 						aria-label="停止生成"
 					>
@@ -423,7 +423,7 @@ function InputArea() {
 				) : (
 					<Button
 						size="icon"
-						className="h-9 w-9 shrink-0"
+						className="absolute right-2 bottom-2 h-8 w-8 rounded-lg"
 						disabled={
 							(!input.trim() && attachments.length === 0) ||
 							attachments.some((attachment) => !attachment.dataUrl) ||
