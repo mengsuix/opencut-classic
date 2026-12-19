@@ -5,7 +5,8 @@
 { audio_duration_secs, language_code, language_probability, text, transcription_id,
   words: [{ start, end, text, type: "word"|"spacing", logprob }] }（时间单位秒）。
 
-同一套提交/轮询也用于配乐生成（wavespeed-ai/ace-music-v1-flash），见 generate_music。
+同一套提交/轮询也用于配乐生成（wavespeed-ai/ace-music-v1-flash）与音效生成
+（elevenlabs/sound-effects-v3），见 generate_music、generate_sound_effect。
 """
 
 import asyncio
@@ -193,3 +194,59 @@ async def generate_music(*, prompt: str, duration: int) -> str:
             if isinstance(value, str) and value:
                 return value
     raise WaveSpeedError("配乐完成但未返回音频地址")
+
+
+async def generate_sound_effect(
+    *,
+    prompt: str,
+    duration: float,
+    loop: bool,
+    prompt_influence: float,
+) -> str:
+    """提交音效生成任务并轮询到终态，返回 MP3 音频 URL。"""
+    headers = _headers()
+    payload: dict = {
+        "prompt": prompt,
+        "duration": duration,
+        "loop": loop,
+        "prompt_influence": prompt_influence,
+    }
+    submit_url = f"{config.WAVESPEED_BASE_URL}/{config.WAVESPEED_SFX_MODEL}"
+
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            submit_url, headers=headers, json=payload, timeout=_REQUEST_TIMEOUT_SECONDS
+        )
+        if response.status_code != 200:
+            raise WaveSpeedError(
+                f"提交音效任务失败（{response.status_code}）：{response.text[:300]}"
+            )
+        data = _unwrap(response.json())
+
+        if data.get("status") != "completed":
+            request_id = data.get("id")
+            if not request_id:
+                raise WaveSpeedError("提交音效任务失败：未获取到任务 ID")
+            poll_url = (data.get("urls") or {}).get("get") or (
+                f"{config.WAVESPEED_BASE_URL}/predictions/{request_id}/result"
+            )
+            data = await _poll(
+                client,
+                headers,
+                poll_url,
+                label="音效",
+                timeout_seconds=config.WAVESPEED_SFX_TIMEOUT_SECONDS,
+            )
+
+    outputs = data.get("outputs") or []
+    if not outputs:
+        raise WaveSpeedError("音效完成但未返回结果")
+    output = outputs[0]
+    if isinstance(output, str):
+        return output
+    if isinstance(output, dict):
+        for key in ("url", "audio", "audio_url", "download_url"):
+            value = output.get(key)
+            if isinstance(value, str) and value:
+                return value
+    raise WaveSpeedError("音效完成但未返回音频地址")

@@ -17,6 +17,7 @@ from .api.agent import router as agent_router
 from .api.fx import router as fx_router
 from .api.media import router as media_router
 from .api.music import router as music_router
+from .api.sfx import router as sfx_router
 from .api.speech import router as speech_router
 from .api.transcribe import router as transcribe_router
 from .api.media import cleanup_media_artifacts
@@ -96,6 +97,7 @@ app.include_router(fx_router, prefix="/api/agent")
 app.include_router(media_router, prefix="/api/agent")
 app.include_router(transcribe_router, prefix="/api/agent")
 app.include_router(music_router, prefix="/api/agent")
+app.include_router(sfx_router, prefix="/api/agent")
 app.include_router(speech_router, prefix="/api/agent")
 app.websocket("/ws/editor")(editor_websocket_endpoint)
 

@@ -43,6 +43,9 @@ mock.module("@/services/speech/service", () => ({ generateSpeechToTimeline, list
 const generatedMusic = { assetId: "music-1", name: "配乐", duration: 30, trackId: "audio-1", elapsedSeconds: 510 };
 const generateMusicToTimeline = mock(async (_args: { prompt: string; duration: number; name: string; editor: EditorCore }) => generatedMusic);
 mock.module("@/services/music/service", () => ({ generateMusicToTimeline }));
+const generatedSfx = { assetId: "sfx-1", name: "音效", duration: 5, trackId: "audio-1", elapsedSeconds: 2.4 };
+const generateSfxToTimeline = mock(async (_args: { prompt: string; duration: number; loop: boolean; promptInfluence: number; name: string; editor: EditorCore }) => generatedSfx);
+mock.module("@/services/sfx/service", () => ({ generateSfxToTimeline }));
 let currentEditor: EditorCore;
 mock.module("@/core", () => ({
 	EditorCore: { getInstance: () => currentEditor },
@@ -468,6 +471,51 @@ describe("MCP method contracts", () => {
 			await expect(run("music.generate", args)).rejects.toThrow();
 		}
 		expect(generateMusicToTimeline).toHaveBeenCalledTimes(2);
+	});
+
+	test("generates sound effects through MCP and validates paid generation arguments", async () => {
+		generateSfxToTimeline.mockClear();
+		const { run, editor } = fixture([]);
+		await expect(run("sfx.generate", {
+			prompt: "  脚步靠近，然后金属门打开  ",
+			duration: 1.5,
+			loop: true,
+			promptInfluence: 0.7,
+			name: "脚步与门",
+		})).resolves.toEqual(generatedSfx);
+		expect(generateSfxToTimeline).toHaveBeenLastCalledWith({
+			prompt: "脚步靠近，然后金属门打开",
+			duration: 1.5,
+			loop: true,
+			promptInfluence: 0.7,
+			name: "脚步与门",
+			editor,
+		});
+		await run("sfx.generate", { prompt: "远处雷声" });
+		expect(generateSfxToTimeline).toHaveBeenLastCalledWith({
+			prompt: "远处雷声",
+			duration: 5,
+			loop: false,
+			promptInfluence: 0.3,
+			name: expect.stringMatching(/^音效 \d{6}$/),
+			editor,
+		});
+		for (const args of [
+			{},
+			{ prompt: " " },
+			{ prompt: "声".repeat(451) },
+			{ prompt: "音效", duration: 0.4 },
+			{ prompt: "音效", duration: 30.1 },
+			{ prompt: "音效", duration: Number.NaN },
+			{ prompt: "音效", duration: "5" },
+			{ prompt: "音效", loop: "false" },
+			{ prompt: "音效", promptInfluence: -0.1 },
+			{ prompt: "音效", promptInfluence: 1.1 },
+			{ prompt: "音效", promptInfluence: Number.NaN },
+		]) {
+			await expect(run("sfx.generate", args)).rejects.toThrow();
+		}
+		expect(generateSfxToTimeline).toHaveBeenCalledTimes(2);
 	});
 
 	test("rejects a second mask before writing state", () => {

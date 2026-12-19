@@ -140,6 +140,12 @@ WAVESPEED_MUSIC_TIMEOUT_SECONDS = float(
     os.environ.get("WAVESPEED_MUSIC_TIMEOUT_SECONDS", "900")
 )
 
+# 在线音效生成（WaveSpeed elevenlabs/sound-effects-v3），输出 MP3
+WAVESPEED_SFX_MODEL = "elevenlabs/sound-effects-v3"
+WAVESPEED_SFX_TIMEOUT_SECONDS = float(
+    os.environ.get("WAVESPEED_SFX_TIMEOUT_SECONDS", "300")
+)
+
 # 在线配音与单次参考音频（Fish Audio）；模型固定在 fish_audio.py，前端不选择模型
 FISH_API_KEY = os.environ.get("FISH_API_KEY", "")
 FISH_BASE_URL = os.environ.get("FISH_BASE_URL", "https://api.fish.audio").rstrip("/")

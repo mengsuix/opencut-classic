@@ -18,6 +18,7 @@ const COMMAND_TIMEOUTS: Record<string, number> = {
 	"export.start": 1_800_000,
 	"speech.generate": 480_000,
 	"music.generate": 1_200_000,
+	"sfx.generate": 480_000,
 };
 
 const MEDIA_MIME_BY_EXTENSION: Record<string, string> = {

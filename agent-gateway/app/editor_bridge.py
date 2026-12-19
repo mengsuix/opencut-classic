@@ -45,6 +45,8 @@ COMMAND_TIMEOUTS: dict[str, float] = {
     "speech.generate": 480,
     # 在线配乐生成：WaveSpeed 轮询上限 900s，再加浏览器下载与入库
     "music.generate": 1200,
+    # 在线音效生成：WaveSpeed 轮询上限 300s，再加浏览器下载与入库
+    "sfx.generate": 480,
     # 批量抽帧逐帧离屏渲染，24 帧在复杂工程上可能超过默认 120s
     "preview.capture_sequence": 300,
     # 视频素材离线抽帧，长 GOP 的 4K 素材多次 seek 解码可能较慢
@@ -1336,6 +1338,25 @@ def build_editor_mcp_server(
         return {"content": [{"type": "text", "text": content}]}
 
     @tool(
+        "sfx_skill",
+        "音效生成（sfx.generate）的 prompt 写作规范、参数与示例。用户要音效、环境声、"
+        "转场音、动作声，或你要把模糊需求完善成可用的音效要求时，先读本工具再写 prompt。",
+        {},
+    )
+    async def sfx_skill_tool(args):
+        skill_path = (
+            Path(__file__).resolve().parent
+            / "skills"
+            / "sound-effects-generation"
+            / "SKILL.md"
+        )
+        try:
+            content = skill_path.read_text(encoding="utf-8")
+        except OSError as e:
+            return _error(f"音效 skill 读取失败: {e}")
+        return {"content": [{"type": "text", "text": content}]}
+
+    @tool(
         "speech_skill",
         "文本生语音（speech.list_voices / speech.generate）的完整使用指引。用户要配音、旁白，"
         "用参考音频，或用“轻柔女声”等文字描述设计音色时先读本工具。支持官方 referenceId、"
@@ -1370,6 +1391,7 @@ def build_editor_mcp_server(
             preview_html_tool,
             fx_components_tool,
             music_skill_tool,
+            sfx_skill_tool,
             speech_skill_tool,
         ],
     )

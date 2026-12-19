@@ -40,6 +40,24 @@ class McpToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(expected, content)
         self.assertNotIn("生成前必须确认参数", content)
 
+    async def test_sfx_skill_covers_sound_effect_generation(self):
+        result = await self.tools["sfx_skill"].handler({})
+        content = result["content"][0]["text"]
+        for expected in (
+            "sfx.generate",
+            "elevenlabs/sound-effects-v3",
+            "prompt",
+            "duration",
+            "loop",
+            "promptInfluence",
+            "name",
+            "$0.002",
+            "MP3",
+            "elapsedSeconds",
+            "judge_visual",
+        ):
+            self.assertIn(expected, content)
+
     async def test_speech_skill_covers_official_and_one_shot_generation(self):
         result = await self.tools["speech_skill"].handler({})
         content = result["content"][0]["text"]

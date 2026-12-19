@@ -43,6 +43,7 @@ import { buildScene } from "@/services/renderer/scene-builder";
 import type { AnyBaseNode } from "@/services/renderer/nodes/base-node";
 import { videoCache } from "@/services/video-cache/service";
 import { generateMusicToTimeline } from "@/services/music/service";
+import { generateSfxToTimeline } from "@/services/sfx/service";
 import {
 	generateSpeechToTimeline,
 	listSpeechVoices,
@@ -3074,6 +3075,52 @@ export const BRIDGE_COMMANDS: Record<string, BridgeCommandDef> = {
 					typeof args.name === "string" && args.name
 						? args.name
 						: `配乐 ${new Date().toISOString().slice(11, 19).replace(/:/g, "")}`,
+				editor,
+			});
+		},
+	},
+
+	"sfx.generate": {
+		description:
+			"Generate a sound effect or ambience with the paid online WaveSpeed elevenlabs/sound-effects-v3 model, import the MP3 into the media library and insert it on an audio track at the playhead. Costs $0.002 per billed second, with duration rounded up to the next whole second. Returns elapsedSeconds — report that measured value, never guess it. Read the sfx_skill tool before writing the prompt.",
+		args: {
+			prompt: "string (sound description, max 450 chars; see sfx_skill)",
+			duration: "number? (seconds, 0.5-30, decimals allowed, default 5)",
+			loop: "boolean? (generate a smoothly looping sound, default false)",
+			promptInfluence: "number? (prompt adherence, 0-1, default 0.3)",
+			name: "string? (asset name, default '音效 HHMMSS')",
+		},
+		run: async ({ editor, args }) => {
+			const prompt = requireString(args.prompt, "prompt").trim();
+			if (!prompt) throw new Error("prompt must not be blank");
+			if (prompt.length > 450) {
+				throw new Error("prompt must be at most 450 characters");
+			}
+			const duration =
+				args.duration === undefined ? 5 : requireNumber(args.duration, "duration");
+			if (duration < 0.5 || duration > 30) {
+				throw new Error("duration must be between 0.5 and 30");
+			}
+			const loop = args.loop === undefined ? false : args.loop;
+			if (typeof loop !== "boolean") {
+				throw new Error("loop must be a boolean");
+			}
+			const promptInfluence =
+				args.promptInfluence === undefined
+					? 0.3
+					: requireNumber(args.promptInfluence, "promptInfluence");
+			if (promptInfluence < 0 || promptInfluence > 1) {
+				throw new Error("promptInfluence must be between 0 and 1");
+			}
+			return generateSfxToTimeline({
+				prompt,
+				duration,
+				loop,
+				promptInfluence,
+				name:
+					typeof args.name === "string" && args.name
+						? args.name
+						: `音效 ${new Date().toISOString().slice(11, 19).replace(/:/g, "")}`,
 				editor,
 			});
 		},
