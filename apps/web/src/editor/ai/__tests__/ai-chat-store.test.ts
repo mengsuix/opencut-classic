@@ -20,6 +20,16 @@ describe("unified agent references", () => {
 		});
 		store.addReference({
 			reference: {
+				kind: "track",
+				trackId: "v1",
+				name: "主轨道",
+				type: "video",
+				row: 0,
+				elementCount: 2,
+			},
+		});
+		store.addReference({
+			reference: {
 				kind: "element",
 				trackId: "v1",
 				elementId: "e1",
@@ -48,6 +58,7 @@ describe("unified agent references", () => {
 		expect(useAiChatStore.getState().references.map((ref) => ref.refId)).toEqual([
 			"M1",
 			"M2",
+			"R1",
 			"E1",
 			"C1",
 			"T1",
@@ -96,10 +107,43 @@ describe("unified agent references", () => {
 		});
 	});
 
-	test("serializes complete M/E/C/T snapshots", () => {
+	test("refreshes an existing track snapshot while preserving its label", () => {
+		const store = useAiChatStore.getState();
+		const reference = {
+			kind: "track" as const,
+			trackId: "v1",
+			name: "主轨道",
+			type: "video",
+			row: 0,
+			elementCount: 2,
+		};
+		store.addReference({ reference });
+		useAiChatStore.getState().addReference({
+			reference: { ...reference, name: "重命名轨道", elementCount: 3 },
+		});
+
+		expect(useAiChatStore.getState().references).toHaveLength(1);
+		expect(useAiChatStore.getState().references[0]).toMatchObject({
+			refId: "R1",
+			name: "重命名轨道",
+			elementCount: 3,
+		});
+	});
+
+	test("serializes complete M/R/E/C/T snapshots", () => {
 		const store = useAiChatStore.getState();
 		store.addReference({
 			reference: { kind: "media", mediaId: "m1", name: "素材", type: "video", duration: 12 },
+		});
+		store.addReference({
+			reference: {
+				kind: "track",
+				trackId: "v1",
+				name: "主轨道",
+				type: "video",
+				row: 0,
+				elementCount: 2,
+			},
 		});
 		store.addReference({
 			reference: {
@@ -133,6 +177,7 @@ describe("unified agent references", () => {
 		expect(block).toBe([
 			"引用：",
 			"[M1] 素材「素材」 type=video duration=12s mediaId=m1",
+			"[R1] 轨道「主轨道」 type=video trackId=v1 row=0 elements=2",
 			"[E1] 元素「片段」 type=video trackId=v1 elementId=e1 range=1s~3s mediaId=m1",
 			"[C1] 区域 time=5s rect=[0.1,0.2,0.3,0.4]",
 			"[T1] 时间范围 start=3s end=8s",
@@ -143,6 +188,7 @@ describe("unified agent references", () => {
 		const block = [
 			"引用：",
 			"[M1] 素材「素材」 type=video duration=12s mediaId=m1",
+			"[R1] 轨道「主轨道」 type=video trackId=v1 row=0 elements=2",
 			"[E1] 元素「片段」 type=video trackId=v1 elementId=e1 range=1s~3s mediaId=m1",
 			"[C1] 区域 time=5s rect=[0.1,0.2,0.3,0.4]",
 			"[T1] 时间范围 start=3s end=8s",
@@ -153,6 +199,7 @@ describe("unified agent references", () => {
 		).toEqual({
 			references: [
 				{ refId: "M1", kind: "media", name: "素材", type: "video", detail: "12s" },
+				{ refId: "R1", kind: "track", name: "主轨道", type: "video", detail: "第 1 行 · 2 个元素" },
 				{ refId: "E1", kind: "element", name: "片段", type: "video", detail: "1s~3s" },
 				{ refId: "C1", kind: "canvas", name: "画面区域", type: undefined, detail: "5s · [0.1,0.2,0.3,0.4]" },
 				{ refId: "T1", kind: "time-range", name: "时间范围", type: undefined, detail: "3s ~ 8s" },

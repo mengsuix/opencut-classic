@@ -24,6 +24,7 @@ import { useEditor } from "@/editor/use-editor";
 import {
 	describeSelectedElements,
 	findTimelineElement,
+	findTimelineTrack,
 } from "@/editor/ai/reference-snapshot";
 import { toast } from "sonner";
 import {
@@ -34,6 +35,7 @@ import {
 	Video,
 	Music,
 	Film,
+	Layers,
 	Scan,
 	Timer,
 	MapPin,
@@ -200,6 +202,7 @@ const REFERENCE_TYPE_ICONS: Record<string, typeof ImageIcon> = {
 };
 
 const REFERENCE_KIND_ICONS = {
+	track: Layers,
 	element: Film,
 	canvas: Scan,
 	"time-range": Timer,
@@ -365,15 +368,19 @@ function InputArea() {
 	const editor = useEditor();
 
 	const sendWithValidation = () => {
-		const staleReference = references.find(
-			(reference) =>
-				reference.kind === "element" &&
-				!findTimelineElement({
+		const staleReference = references.find((reference) => {
+			if (reference.kind === "track") {
+				return !findTimelineTrack({ editor, trackId: reference.trackId });
+			}
+			if (reference.kind === "element") {
+				return !findTimelineElement({
 					editor,
 					trackId: reference.trackId,
 					elementId: reference.elementId,
-				}),
-		);
+				});
+			}
+			return false;
+		});
 		if (staleReference) {
 			toast.error(`引用 ${staleReference.refId} 已失效，请移除后重新引用`);
 			return;

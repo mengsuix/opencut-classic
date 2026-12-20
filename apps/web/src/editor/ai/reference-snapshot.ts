@@ -2,6 +2,24 @@ import type { EditorCore } from "@/core";
 import type { TimelineElement, TimelineTrack } from "@/timeline/types";
 import { mediaTimeToSeconds } from "@/wasm";
 
+export function findTimelineTrack({
+	editor,
+	trackId,
+}: {
+	editor: EditorCore;
+	trackId: string;
+}): { track: TimelineTrack; row: number } | null {
+	const tracks = editor.scenes.getActiveSceneOrNull()?.tracks;
+	if (!tracks) return null;
+	const allTracks: TimelineTrack[] = [
+		...tracks.overlay,
+		tracks.main,
+		...tracks.audio,
+	];
+	const row = allTracks.findIndex((item) => item.id === trackId);
+	return row >= 0 ? { track: allTracks[row], row } : null;
+}
+
 export function findTimelineElement({
 	editor,
 	trackId,
@@ -11,16 +29,9 @@ export function findTimelineElement({
 	trackId: string;
 	elementId: string;
 }): { trackType: TimelineTrack["type"]; element: TimelineElement } | null {
-	const tracks = editor.scenes.getActiveSceneOrNull()?.tracks;
-	if (!tracks) return null;
-	const allTracks: TimelineTrack[] = [
-		tracks.main,
-		...tracks.overlay,
-		...tracks.audio,
-	];
-	const track = allTracks.find((item) => item.id === trackId);
-	const element = track?.elements.find((item) => item.id === elementId);
-	return track && element ? { trackType: track.type, element } : null;
+	const found = findTimelineTrack({ editor, trackId });
+	const element = found?.track.elements.find((item) => item.id === elementId);
+	return found && element ? { trackType: found.track.type, element } : null;
 }
 
 export function describeSelectedElements(editor: EditorCore) {

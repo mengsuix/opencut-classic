@@ -77,6 +77,14 @@ export interface MediaChatReference extends AiChatReferenceBase {
 	duration?: number | null;
 }
 
+export interface TrackChatReference extends AiChatReferenceBase {
+	kind: "track";
+	trackId: string;
+	type: string;
+	row: number;
+	elementCount: number;
+}
+
 export interface ElementChatReference extends AiChatReferenceBase {
 	kind: "element";
 	trackId: string;
@@ -112,6 +120,7 @@ export interface TimePointChatReference extends AiChatReferenceBase {
 
 export type AiChatReference =
 	| MediaChatReference
+	| TrackChatReference
 	| ElementChatReference
 	| CanvasChatReference
 	| TimeRangeChatReference
@@ -119,6 +128,7 @@ export type AiChatReference =
 
 export type AiChatReferenceInput =
 	| Omit<MediaChatReference, "refId">
+	| Omit<TrackChatReference, "refId">
 	| Omit<ElementChatReference, "refId">
 	| Omit<CanvasChatReference, "refId">
 	| Omit<TimeRangeChatReference, "refId">
@@ -162,6 +172,7 @@ function nowSeconds(): number {
 
 const REFERENCE_PREFIXES: Record<AiChatReference["kind"], string> = {
 	media: "M",
+	track: "R",
 	element: "E",
 	canvas: "C",
 	"time-range": "T",
@@ -170,6 +181,7 @@ const REFERENCE_PREFIXES: Record<AiChatReference["kind"], string> = {
 
 const nextReferenceNumbers: Record<AiChatReference["kind"], number> = {
 	media: 1,
+	track: 1,
 	element: 1,
 	canvas: 1,
 	"time-range": 1,
@@ -178,6 +190,7 @@ const nextReferenceNumbers: Record<AiChatReference["kind"], number> = {
 
 function resetReferenceNumbering() {
 	nextReferenceNumbers.media = 1;
+	nextReferenceNumbers.track = 1;
 	nextReferenceNumbers.element = 1;
 	nextReferenceNumbers.canvas = 1;
 	nextReferenceNumbers["time-range"] = 1;
@@ -187,7 +200,7 @@ function resetReferenceNumbering() {
 /** 页面刷新恢复同一会话时，沿用历史消息中的最大编号，避免重复指代。 */
 function retainReferenceNumbering(contents: string[]) {
 	for (const content of contents) {
-		for (const match of content.matchAll(/^\[([MECTP])(\d+)\]/gm)) {
+		for (const match of content.matchAll(/^\[([MECTPR])(\d+)\]/gm)) {
 			const kind = REFERENCE_KIND_BY_PREFIX[match[1]];
 			nextReferenceNumbers[kind] = Math.max(
 				nextReferenceNumbers[kind],
@@ -215,6 +228,8 @@ function formatReferenceLine(reference: AiChatReference): string {
 			]
 				.filter(Boolean)
 				.join(" ");
+		case "track":
+			return `[${reference.refId}] 轨道「${name}」 type=${reference.type} trackId=${reference.trackId} row=${reference.row} elements=${reference.elementCount}`;
 		case "element":
 			return [
 				`[${reference.refId}] 元素「${name}」`,
@@ -254,14 +269,15 @@ export interface AiChatReferenceSummary {
 
 const REFERENCE_KIND_BY_PREFIX: Record<string, AiChatReference["kind"]> = {
 	M: "media",
+	R: "track",
 	E: "element",
 	C: "canvas",
 	T: "time-range",
 	P: "time-point",
 };
 
-const REFERENCE_LINE = /^\[([MECTP])(\d+)\] (.*)$/;
-const NAMED_REFERENCE_BODY = /^(?:素材|元素)「(.*)」\s*(.*)$/;
+const REFERENCE_LINE = /^\[([MECTPR])(\d+)\] (.*)$/;
+const NAMED_REFERENCE_BODY = /^(?:素材|轨道|元素)「(.*)」\s*(.*)$/;
 
 function parseReferenceParams(text: string): Record<string, string> {
 	const params: Record<string, string> = {};
@@ -289,6 +305,10 @@ function parseReferenceLine(line: string): AiChatReferenceSummary | null {
 		switch (kind) {
 			case "media":
 				return params.duration ?? "";
+			case "track":
+				return [params.row ? `第 ${Number(params.row) + 1} 行` : null, params.elements ? `${params.elements} 个元素` : null]
+					.filter(Boolean)
+					.join(" · ");
 			case "element":
 				return params.range ?? "";
 			case "canvas":
@@ -561,6 +581,9 @@ export const useAiChatStore = create<AiChatState>()((set, get) => {
 					if (item.kind !== reference.kind) return false;
 					if (reference.kind === "media" && item.kind === "media") {
 						return item.mediaId === reference.mediaId;
+					}
+					if (reference.kind === "track" && item.kind === "track") {
+						return item.trackId === reference.trackId;
 					}
 					if (reference.kind === "element" && item.kind === "element") {
 						return (

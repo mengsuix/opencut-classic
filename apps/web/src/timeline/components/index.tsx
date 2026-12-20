@@ -8,14 +8,14 @@ import {
 	Link02Icon,
 	LockIcon,
 	MoreHorizontalIcon,
+	SparklesIcon,
 	TaskAdd02Icon,
 	Unlink02Icon,
 	ViewIcon,
-	ViewOffSlashIcon,
 	VolumeHighIcon,
-	VolumeOffIcon,
 } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { toast } from "sonner";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -101,6 +101,7 @@ import { useInitialScrollBottom } from "@/timeline/hooks/use-initial-scroll-bott
 import { useTimelineResize } from "@/timeline/hooks/use-timeline-resize";
 import { useTimelineStore } from "@/timeline/timeline-store";
 import { useEditor } from "@/editor/use-editor";
+import { useAiChatStore } from "@/editor/ai/ai-chat-store";
 import {
 	useBindTimelineViewport,
 	useTimelineViewportWidth,
@@ -965,90 +966,41 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 												)}
 												<div
 													className={cn(
-														"bg-background/95 absolute inset-x-1 inset-y-0 flex items-center justify-start gap-1 opacity-0 transition-opacity group-hover/track:opacity-100",
+														"bg-background/95 absolute inset-x-1 inset-y-0 flex items-center justify-start gap-0.5 opacity-0 transition-opacity group-hover/track:opacity-100",
 														renamingTrackId === track.id && "hidden",
 													)}
 												>
-													{track.type === "text" && (
-														<button
-															type="button"
-															className="hover:bg-muted flex size-6 items-center justify-center rounded-sm"
-															aria-label={
-																track.linkedStyle
-																	? t("timeline.unlinkCaptionStyle")
-																	: t("timeline.linkCaptionStyle")
+													<button
+														type="button"
+														className="hover:bg-muted flex size-6 items-center justify-center rounded-sm"
+														aria-label={t("assets.addToAiReference")}
+														title={t("assets.addToAiReference")}
+														onClick={(event) => {
+															event.stopPropagation();
+															const { isOpen, addReference } =
+																useAiChatStore.getState();
+															if (!isOpen) {
+																toast.error(t("assets.openAiPanelFirst"));
+																return;
 															}
-															title={
-																track.linkedStyle
-																	? t("timeline.unlinkCaptionStyle")
-																	: t("timeline.linkCaptionStyle")
-															}
-															onClick={() =>
-																editor.timeline.toggleTrackLinkedStyle({
+															addReference({
+																reference: {
+																	kind: "track",
 																	trackId: track.id,
-																})
-															}
-														>
-															<HugeiconsIcon
-																icon={
-																	track.linkedStyle ? Link02Icon : Unlink02Icon
-																}
-																className={cn(
-																	"size-[18px]",
-																	track.linkedStyle
-																		? "text-foreground"
-																		: "text-muted-foreground",
-																)}
-															/>
-														</button>
-													)}
-													{canTrackHaveAudio(track) && (
-														<TrackToggleIcon
-															isOff={track.muted}
-															icons={{ on: VolumeHighIcon, off: VolumeOffIcon }}
-															label={
-																track.muted
-																	? t("timeline.unmuteTrack")
-																	: t("timeline.muteTrack")
-															}
-															onClick={() =>
-																editor.timeline.toggleTrackMute({
-																	trackId: track.id,
-																})
-															}
+																	name: track.name,
+																	type: track.type,
+																	row: index,
+																	elementCount: track.elements.length,
+																},
+															});
+															toast.success(t("assets.addedToAiReference"));
+														}}
+													>
+														<HugeiconsIcon
+															icon={SparklesIcon}
+															className="text-muted-foreground size-[18px]"
 														/>
-													)}
-													{canTrackBeHidden(track) &&
-														track.id !== mainTrackId && (
-															<TrackToggleIcon
-																isOff={track.hidden}
-																icons={{ on: ViewIcon, off: ViewOffSlashIcon }}
-																label={
-																	track.hidden
-																		? t("timeline.showTrack")
-																		: t("timeline.hideTrack")
-																}
-																onClick={() =>
-																	editor.timeline.toggleTrackVisibility({
-																		trackId: track.id,
-																	})
-																}
-															/>
-														)}
-													<TrackToggleIcon
-														isOff={track.locked ?? false}
-														icons={{ on: LockIcon, off: LockIcon }}
-														label={
-															track.locked
-																? t("timeline.unlockTrack")
-																: t("timeline.lockTrack")
-														}
-														onClick={() =>
-															editor.timeline.toggleTrackLocked({
-																trackId: track.id,
-															})
-														}
-													/>
+													</button>
 													<TrackOptionsMenu
 														track={track}
 														mainTrackId={mainTrackId}
@@ -1284,6 +1236,23 @@ function TrackMenu({
 			>
 				{t("timeline.pasteElements")}
 			</Item>
+			{track.type === "text" && (
+				<Item
+					icon={
+						<HugeiconsIcon
+							icon={track.linkedStyle ? Link02Icon : Unlink02Icon}
+						/>
+					}
+					onClick={(event) => {
+						event.stopPropagation();
+						timeline.toggleTrackLinkedStyle({ trackId: track.id });
+					}}
+				>
+					{track.linkedStyle
+						? t("timeline.unlinkCaptionStyle")
+						: t("timeline.linkCaptionStyle")}
+				</Item>
+			)}
 			{canTrackHaveAudio(track) && (
 				<Item
 					icon={<HugeiconsIcon icon={VolumeHighIcon} />}
@@ -1492,40 +1461,6 @@ const TimelineGutter = memo(function TimelineGutter({
 		</ContextMenu>
 	);
 });
-
-function TrackToggleIcon({
-	isOff,
-	icons,
-	label,
-	onClick,
-}: {
-	isOff: boolean;
-	icons: {
-		on: IconSvgElement;
-		off: IconSvgElement;
-	};
-	label: string;
-	onClick: () => void;
-}) {
-	return (
-		<button
-			type="button"
-			title={label}
-			aria-label={label}
-			aria-pressed={isOff}
-			className="hover:bg-muted flex size-6 items-center justify-center rounded-sm"
-			onClick={onClick}
-		>
-			<HugeiconsIcon
-				icon={isOff ? icons.off : icons.on}
-				className={cn(
-					"size-[18px]",
-					isOff ? "text-destructive" : "text-muted-foreground",
-				)}
-			/>
-		</button>
-	);
-}
 
 function PropertyTree({ rows }: { rows: ExpandedRow[] }) {
 	useLocale();

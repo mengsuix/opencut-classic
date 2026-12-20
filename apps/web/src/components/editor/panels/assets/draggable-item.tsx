@@ -1,6 +1,8 @@
 "use client";
 
-import { Plus, Sparkles } from "lucide-react";
+import { SparklesIcon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Plus } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
@@ -143,7 +145,7 @@ export function DraggableItem({
 									}}
 									title={t("assets.addToAiReference")}
 								>
-									<Sparkles />
+									<HugeiconsIcon icon={SparklesIcon} className="size-[18px]" />
 								</Button>
 							)}
 						</AspectRatio>
