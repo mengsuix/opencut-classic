@@ -320,7 +320,7 @@ function MediaAssetDraggable({
 				duration: item.duration ?? null,
 			},
 		});
-		toast.success(t("assets.addedToAiReference"));
+		toast(t("assets.addedToAiReference"));
 	};
 
 	const addElementAtTime = ({

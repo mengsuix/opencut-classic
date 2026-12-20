@@ -26,7 +26,6 @@ const Toaster = ({ ...props }: ToasterProps) => {
 				},
 			}}
 			expand={false}
-			richColors
 			{...props}
 		/>
 	);

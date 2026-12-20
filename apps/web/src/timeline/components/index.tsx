@@ -993,7 +993,7 @@ const TrackLabelsPanel = memo(function TrackLabelsPanel({
 																	elementCount: track.elements.length,
 																},
 															});
-															toast.success(t("assets.addedToAiReference"));
+															toast(t("assets.addedToAiReference"));
 														}}
 													>
 														<HugeiconsIcon
